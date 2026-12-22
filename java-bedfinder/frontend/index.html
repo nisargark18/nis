@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BedFinder — Hospital Bed Availability Finder</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="BedFinder Home">
+        <svg class="brand-logo" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#0B63CE" />
+          <path d="M6 21V13.5C6 12.67 6.67 12 7.5 12H10.5C11.33 12 12 12.67 12 13.5V16H24.5C25.33 16 26 16.67 26 17.5V21" stroke="white" stroke-width="2" stroke-linecap="round" />
+          <path d="M6 19.5H26" stroke="white" stroke-width="2" stroke-linecap="round" />
+          <path d="M18.5 9V13M16.5 11H20.5" stroke="white" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        <span class="brand-name">BedFinder</span>
+      </a>
+      <button id="refreshBtn" type="button" class="btn btn-primary">
+        Refresh Beds
+      </button>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <section class="demo-notice" role="note">
+      <strong>Demonstration Data Notice:</strong> All hospital bed counts and phone numbers shown below are sample data for learning and testing. They do not represent real-time hospital availability.
+    </section>
+
+    <section class="hero">
+      <h1>Find hospital bed availability by city</h1>
+      <p class="subtitle">
+        Search Bengaluru, Tumakuru, Mysuru, Mangaluru, or Hubballi to inspect General, ICU, and Emergency bed counts served from the Java REST API.
+      </p>
+
+      <form id="searchForm" class="search-form" novalidate>
+        <label for="cityInput" class="sr-only">Enter city name</label>
+        <input
+          id="cityInput"
+          type="text"
+          placeholder="Enter city name (e.g. Bengaluru, Tumakuru)"
+          autocomplete="off"
+        />
+        <button id="searchBtn" type="submit" class="btn btn-primary">Search</button>
+        <button id="clearBtn" type="button" class="btn btn-secondary">All Cities</button>
+      </form>
+
+      <p id="validationError" class="error-text" role="alert" hidden></p>
+
+      <div class="quick-cities" aria-label="Quick city selection">
+        <span class="quick-label">Try:</span>
+        <button type="button" class="city-btn" data-city="Bengaluru">Bengaluru</button>
+        <button type="button" class="city-btn" data-city="Tumakuru">Tumakuru</button>
+        <button type="button" class="city-btn" data-city="Mysuru">Mysuru</button>
+        <button type="button" class="city-btn" data-city="Mangaluru">Mangaluru</button>
+        <button type="button" class="city-btn" data-city="Hubballi">Hubballi</button>
+      </div>
+    </section>
+
+    <section class="toolbar">
+      <div class="category-tabs" role="tablist" aria-label="Filter by bed category">
+        <button type="button" class="tab active" data-category="all">All Beds</button>
+        <button type="button" class="tab" data-category="general">General</button>
+        <button type="button" class="tab" data-category="icu">ICU</button>
+        <button type="button" class="tab" data-category="emergency">Emergency</button>
+      </div>
+      <div id="lastUpdatedText" class="meta-text">Loading data...</div>
+    </section>
+
+    <section id="summaryGrid" class="summary-grid" aria-live="polite"></section>
+    <p id="statusMessage" class="status-message" aria-live="polite"></p>
+    <section id="hospitalList" class="hospital-grid" aria-live="polite"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      BedFinder Demonstration Project · Java HttpServer + Maven + HTML/CSS/JavaScript
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

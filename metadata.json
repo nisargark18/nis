@@ -1,0 +1,6 @@
+{
+  "name": "BedFinder",
+  "description": "Hospital bed availability finder with city search, bed categories, live refresh API, and complete Java Maven source code.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
