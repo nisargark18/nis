@@ -1,6 +1,6 @@
-# BedFinder — Hospital Bed Availability Finder (Java + Maven + HTML/CSS/JS)
+# BedFinder — Smart Hospital Bed Search & Booking System
 
-> **Demonstration Data Notice:** All hospital bed counts and phone numbers in this project are sample demonstration data intended for learning and testing. Do **not** rely on them as real-time medical availability.
+> **Demonstration Data Notice:** All hospital names, phone numbers, and bed counts in this project are sample demonstration records for academic learning. Never treat them as real-time medical availability. A newly submitted booking request starts with status **Pending** and is **not** a confirmed hospital reservation until approved by an authorised administrator.
 
 ## 1. Project Folder Structure
 
@@ -8,74 +8,87 @@
 java-bedfinder/
 ├── pom.xml
 ├── README.md
-├── src/
-│   └── main/
-│       └── java/
-│           └── com/
-│               └── bedfinder/
-│                   ├── BedFinderServer.java
-│                   ├── handler/
-│                   │   └── HospitalHandler.java
-│                   ├── model/
-│                   │   └── Hospital.java
-│                   └── repository/
-│                       └── HospitalRepository.java
-└── frontend/
-    ├── index.html
-    ├── styles.css
-    └── app.js
+├── database/
+│   ├── schema_sqlite.sql
+│   ├── schema_mysql.sql
+│   └── sample_data.sql
+├── c-program/
+│   └── hospital_bed_management.c
+└── src/
+    ├── main/
+    │   ├── java/com/bedfinder/
+    │   │   ├── MainServer.java
+    │   │   ├── db/DatabaseConnection.java
+    │   │   ├── model/Hospital.java
+    │   │   ├── model/Booking.java
+    │   │   ├── repository/HospitalRepository.java
+    │   │   ├── service/HospitalService.java
+    │   │   ├── service/BookingService.java
+    │   │   └── handler/
+    │   │       ├── HospitalHandler.java
+    │   │       ├── BookingHandler.java
+    │   │       ├── AdminHandler.java
+    │   │       └── StaticFileHandler.java
+    │   └── resources/
+    │       └── static/
+    │           ├── index.html
+    │           ├── styles.css
+    │           └── app.js
+    └── test/
+        └── java/com/bedfinder/
+            └── BedFinderServiceTest.java
 ```
 
-## 2. Where to Create Each File in IntelliJ IDEA
+## 2. How the C Module Connects to the Java Backend
 
-1. Open IntelliJ IDEA and click **Open**, then select the `java-bedfinder` folder (or create a new **Maven** project with JDK 17).
-2. Right-click `pom.xml` → **Maven** → **Reload Project** so IntelliJ downloads `gson-2.11.0.jar`.
-3. Confirm your Java files sit under `src/main/java/com/bedfinder/`:
-   - `BedFinderServer.java` in package `com.bedfinder`
-   - `Hospital.java` in package `com.bedfinder.model`
-   - `HospitalRepository.java` in package `com.bedfinder.repository`
-   - `HospitalHandler.java` in package `com.bedfinder.handler`
-4. Keep `index.html`, `styles.css`, and `app.js` inside the separate `frontend/` folder.
+The C program (`c-program/hospital_bed_management.c`) **cannot run directly inside HTML/browser JavaScript**. Instead, it runs on the server in one of two ways:
 
-## 3. REST API Endpoints
+1. **Separate Executable via `ProcessBuilder` (recommended for beginners):**
+   Compile `hospital_bed_management.c` into an executable binary and invoke it from Java (`HospitalService.runCModuleSearch()`) using `new ProcessBuilder("./hospital_bed_management", "--city", city)`. Always pass arguments as separate list items (never shell concatenation).
+2. **JNI (Java Native Interface):**
+   Compile the C functions as a shared library (`.dll` / `.so` / `.dylib`) and declare matching `native` methods inside a Java class.
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/health` | Checks whether the Java server is running and reports data mode (`demonstration`). |
-| `GET` | `/api/cities` | Returns all cities with hospital counts and open bed totals. |
-| `GET` | `/api/hospitals?city=Bengaluru&category=all` | Searches hospitals strictly by city (`Bengaluru`, `Tumakuru`, `Mysuru`, `Mangaluru`, `Hubballi`) and optional category (`all`, `general`, `icu`, `emergency`). |
-| `POST` | `/api/hospitals/refresh` | Simulates updated demonstration bed availability counts across all hospitals. |
+## 3. Step-by-Step Setup & Terminal Commands
 
-## 4. How to Run the Project
+1. **Install JDK 17+, Maven, GCC, and IntelliJ IDEA.**
+2. **Compile and test the C program independently:**
+   ```bash
+   cd java-bedfinder/c-program
+   gcc -Wall -Wextra -std=c11 hospital_bed_management.c -o hospital_bed_management
+   ./hospital_bed_management --city Bengaluru
+   ./hospital_bed_management
+   ```
+3. **Run the Java JUnit tests (from `java-bedfinder/`):**
+   ```bash
+   mvn test
+   ```
+4. **Set an admin password in your environment (never hardcode in code):**
+   ```bash
+   export BEDFINDER_ADMIN_PASSWORD="ChooseAStrongPassword123"
+   ```
+   On Windows PowerShell:
+   ```powershell
+   $env:BEDFINDER_ADMIN_PASSWORD="ChooseAStrongPassword123"
+   ```
+5. **Start the Java server (serves both REST API and HTML/CSS/JS frontend on port 8080):**
+   ```bash
+   mvn compile exec:java
+   ```
+6. **Open in browser:** `http://localhost:8080`
 
-### Step A — Start the Java Backend
-- **In IntelliJ IDEA:** Open `BedFinderServer.java` and click the green **Run** triangle next to `main(String[] args)`.
-- **Or in Terminal (inside `java-bedfinder/`):**
-  ```bash
-  mvn compile exec:java
-  ```
-You should see `BedFinder Java Backend is running!` on `http://localhost:8080`.
+## 4. REST API Endpoints
 
-### Step B — Open the Frontend
-- In IntelliJ IDEA, right-click `frontend/index.html` → **Open In** → **Browser** (or serve `frontend/` with Python: `python3 -m http.server 5500` and open `http://localhost:5500`).
-
-## 5. Testing Steps & Expected Outputs
-
-| Test | Input / Action | Expected Output |
-|------|----------------|-----------------|
-| Health check | Open `http://localhost:8080/api/health` | HTTP `200` JSON with `"status": "ok"` |
-| Bengaluru search | Type `Bengaluru` and click **Search** | Displays 5 Bengaluru hospitals only |
-| Tumakuru search | Type `Tumakuru` and click **Search** | Displays 4 Tumakuru hospitals only |
-| Alias search | Type `Bangalore` or `Tumkur` | Maps cleanly to Bengaluru / Tumakuru records |
-| Unknown city | Type `Atlantis` and click **Search** | Clear `"No hospitals found"` message (no unrelated results) |
-| Invalid input | Type `A` or `123$` | HTTP `400` / inline validation error |
-| Bed category filter | Click **ICU** or **Emergency** | Shows only hospitals with open beds in that category |
-| Refresh beds | Click **Refresh Beds** | Sends `POST /api/hospitals/refresh` and updates bed numbers + timestamp |
-
-## 6. Ideas for Future Improvements
-
-1. Connect `HospitalRepository` to **PostgreSQL** or **MySQL** using JDBC or Hibernate/JPA.
-2. Add an **Admin Portal** with login so hospitals can update real bed counts securely.
-3. Add **Google Maps / OpenStreetMap** directions and distance sorting.
-4. Add pagination, sorting by ICU availability, and automated **JUnit 5** tests.
-5. Deploy the backend as a JAR on Render, Railway, or AWS Elastic Beanstalk with HTTPS.
+| Method | Endpoint | Auth | Purpose |
+|--------|----------|------|---------|
+| `GET` | `/api/health` | Public | Server & database health check |
+| `GET` | `/api/hospitals?city=Bengaluru&category=all` | Public | Search hospitals strictly by city & bed category |
+| `GET` | `/api/hospitals/{id}` | Public | Full hospital details & facilities |
+| `POST` | `/api/hospitals/refresh` | Public | Refresh demonstration bed availability |
+| `POST` | `/api/bookings` | Public | Submit a `Pending` bed request & generate unique Request ID |
+| `GET` | `/api/bookings/{requestId}` | Public | Track request status (phone masked for privacy) |
+| `POST` | `/api/admin/login` | Public | Exchange admin password for Bearer session token |
+| `GET` | `/api/admin/bookings` | Admin | View all incoming requests (full contact details) |
+| `PUT` | `/api/admin/bookings/{id}` | Admin | Approve/Reject inside a SQLite transaction |
+| `POST` | `/api/admin/hospitals` | Admin | Add a new hospital |
+| `PUT` | `/api/admin/hospitals/{id}/beds` | Admin | Update General, ICU, and Emergency bed counts |
+| `DELETE` | `/api/admin/hospitals/{id}` | Admin | Delete hospital record |

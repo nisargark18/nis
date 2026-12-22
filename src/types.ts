@@ -1,4 +1,6 @@
 export type BedCategoryKey = 'all' | 'general' | 'icu' | 'emergency';
+export type RequestBedCategory = 'general' | 'icu' | 'emergency';
+export type BookingStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface BedCount {
   available: number;
@@ -13,7 +15,9 @@ export interface HospitalRecord {
   area: string;
   address: string;
   phone: string;
+  email: string;
   hospitalType: 'Government' | 'Multi-Specialty' | 'Teaching Hospital' | 'Emergency Centre';
+  facilities: string[];
   beds: {
     general: BedCount;
     icu: BedCount;
@@ -61,10 +65,27 @@ export interface CitiesResponse {
   isDemoData: true;
 }
 
-export interface RefreshResponse {
-  message: string;
-  updatedHospitals: number;
-  lastUpdated: string;
-  isDemoData: true;
-  totalAvailableAcrossCities: number;
+export interface BookingRecord {
+  id: number;
+  requestId: string;
+  hospitalId: string;
+  hospitalName: string;
+  city: string;
+  patientName: string;
+  age: number;
+  contactNumber: string;
+  bedCategory: RequestBedCategory;
+  bedsRequested: number;
+  notes: string;
+  status: BookingStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminStatusResponse {
+  setupRequired: boolean;
+  envPasswordConfigured: boolean;
+  authenticated: boolean;
+  username: string | null;
+  role: string | null;
 }

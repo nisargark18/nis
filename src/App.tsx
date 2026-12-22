@@ -8,13 +8,18 @@ import {
   Info,
   X,
   ArrowRight,
+  Mail,
+  Phone,
 } from 'lucide-react';
 import { BedFinderLogo } from './components/BedFinderLogo';
 import { HospitalCard } from './components/HospitalCard';
-import { ApiExplorer } from './components/ApiExplorer';
-import { JavaProjectViewer } from './components/JavaProjectViewer';
+import { HospitalDetailsModal } from './components/HospitalDetailsModal';
+import { BookingModal } from './components/BookingModal';
+import { MyRequestsSection } from './components/MyRequestsSection';
+import { AdminDashboard } from './components/AdminDashboard';
 import type {
   BedCategoryKey,
+  BookingRecord,
   CitiesResponse,
   CitySummary,
   HospitalRecord,
@@ -32,29 +37,15 @@ const CATEGORY_TABS: Array<{ key: BedCategoryKey; label: string }> = [
 
 function validateCityInput(value: string): { valid: boolean; cleaned: string; error?: string } {
   const cleaned = value.trim().replace(/\s+/g, ' ');
-  if (cleaned.length === 0) {
-    return { valid: true, cleaned: '' };
-  }
+  if (cleaned.length === 0) return { valid: true, cleaned: '' };
   if (cleaned.length < 2) {
-    return {
-      valid: false,
-      cleaned,
-      error: 'Please enter at least 2 characters for the city name.',
-    };
+    return { valid: false, cleaned, error: 'Please enter at least 2 characters for the city name.' };
   }
   if (cleaned.length > 60) {
-    return {
-      valid: false,
-      cleaned,
-      error: 'City name must be 60 characters or fewer.',
-    };
+    return { valid: false, cleaned, error: 'City name must be 60 characters or fewer.' };
   }
   if (!/^[a-zA-Z\s.\-]+$/.test(cleaned)) {
-    return {
-      valid: false,
-      cleaned,
-      error: 'City name should only contain letters, spaces, dots, or hyphens.',
-    };
+    return { valid: false, cleaned, error: 'City name should only contain letters, spaces, dots, or hyphens.' };
   }
   return { valid: true, cleaned };
 }
@@ -63,11 +54,7 @@ function formatTimestamp(iso: string | null): string {
   if (!iso) return 'Not loaded yet';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return 'Just now';
-  return date.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export default function App() {
@@ -75,6 +62,7 @@ export default function App() {
   const [activeCity, setActiveCity] = useState('');
   const [activeCategory, setActiveCategory] = useState<BedCategoryKey>('all');
 
+  const [allHospitals, setAllHospitals] = useState<HospitalRecord[]>([]);
   const [hospitals, setHospitals] = useState<HospitalRecord[]>([]);
   const [cities, setCities] = useState<CitySummary[]>([]);
   const [summary, setSummary] = useState({
@@ -95,9 +83,15 @@ export default function App() {
   const [heroImageFailed, setHeroImageFailed] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Modals & request history
+  const [detailsHospital, setDetailsHospital] = useState<HospitalRecord | null>(null);
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [bookingInitialHospital, setBookingInitialHospital] = useState<HospitalRecord | null>(null);
+  const [recentRequestIds, setRecentRequestIds] = useState<string[]>([]);
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage((prev) => (prev === msg ? null : prev)), 2800);
+    setTimeout(() => setToastMessage((prev) => (prev === msg ? null : prev)), 3000);
   }, []);
 
   const fetchCities = useCallback(async () => {
@@ -107,51 +101,65 @@ export default function App() {
       const data: CitiesResponse = await res.json();
       setCities(data.cities);
     } catch {
-      // Handled by main search error state
+      // Handled by main search
     }
   }, []);
 
-  const fetchHospitals = useCallback(
-    async (city: string, category: BedCategoryKey) => {
-      setLoading(true);
-      setNetworkError(null);
-      try {
-        const params = new URLSearchParams();
-        if (city) params.set('city', city);
-        params.set('category', category);
+  const fetchAllHospitalsList = useCallback(async () => {
+    try {
+      const res = await fetch('/api/hospitals?category=all');
+      if (!res.ok) return;
+      const data: HospitalSearchResponse = await res.json();
+      setAllHospitals(data.hospitals);
+    } catch {
+      // Ignore
+    }
+  }, []);
 
-        const res = await fetch(`/api/hospitals?${params.toString()}`);
-        const data = await res.json();
+  const fetchHospitals = useCallback(async (city: string, category: BedCategoryKey) => {
+    setLoading(true);
+    setNetworkError(null);
+    try {
+      const params = new URLSearchParams();
+      if (city) params.set('city', city);
+      params.set('category', category);
 
-        if (!res.ok) {
-          setValidationError(data.message || 'Please enter a valid city name.');
-          setLoading(false);
-          return;
-        }
-
-        const payload = data as HospitalSearchResponse;
-        setHospitals(payload.hospitals);
-        setSummary(payload.summary);
-        setMatchedCity(payload.matchedCity);
-        setResultMessage(payload.message);
-        setLastUpdated(payload.lastUpdated);
-        setValidationError(null);
-      } catch {
-        setNetworkError(
-          'Unable to connect to the BedFinder backend API. Please try refreshing the page.'
-        );
-        setHospitals([]);
-      } finally {
+      const res = await fetch(`/api/hospitals?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setValidationError(data.message || 'Please enter a valid city name.');
         setLoading(false);
+        return;
       }
-    },
-    []
-  );
+
+      const payload = data as HospitalSearchResponse;
+      setHospitals(payload.hospitals);
+      setSummary(payload.summary);
+      setMatchedCity(payload.matchedCity);
+      setResultMessage(payload.message);
+      setLastUpdated(payload.lastUpdated);
+      setValidationError(null);
+    } catch {
+      setNetworkError('Unable to connect to the BedFinder backend API.');
+      setHospitals([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const reloadEverything = useCallback(async () => {
+    await Promise.all([
+      fetchCities(),
+      fetchAllHospitalsList(),
+      fetchHospitals(activeCity, activeCategory),
+    ]);
+  }, [fetchCities, fetchAllHospitalsList, fetchHospitals, activeCity, activeCategory]);
 
   useEffect(() => {
     fetchCities();
+    fetchAllHospitalsList();
     fetchHospitals('', 'all');
-  }, [fetchCities, fetchHospitals]);
+  }, [fetchCities, fetchAllHospitalsList, fetchHospitals]);
 
   const handleSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -161,9 +169,7 @@ export default function App() {
       return;
     }
     if (!check.cleaned) {
-      setValidationError(
-        'Please enter a city name such as Bengaluru or Tumakuru, or click All Cities.'
-      );
+      setValidationError('Please enter a city name such as Bengaluru, Tumakuru, or Mysuru.');
       return;
     }
     setValidationError(null);
@@ -198,23 +204,35 @@ export default function App() {
     try {
       const res = await fetch('/api/hospitals/refresh', { method: 'POST' });
       if (!res.ok) throw new Error('Refresh failed');
-      await Promise.all([fetchCities(), fetchHospitals(activeCity, activeCategory)]);
+      await reloadEverything();
       showToast('Demonstration bed availability updated.');
     } catch {
-      setNetworkError('Could not refresh bed availability. Please check the API server.');
+      setNetworkError('Could not refresh bed availability.');
     } finally {
       setRefreshing(false);
     }
   };
 
+  const openBooking = (hospital: HospitalRecord | null) => {
+    setBookingInitialHospital(hospital);
+    setBookingModalOpen(true);
+  };
+
+  const handleBookingCreated = (booking: BookingRecord) => {
+    setRecentRequestIds((prev) =>
+      prev.includes(booking.requestId) ? prev : [booking.requestId, ...prev]
+    );
+    showToast(`Request ${booking.requestId} submitted (Pending review).`);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Bar Contract: Brand wordmark | 4 single-line nav links | 1 primary action */}
+      {/* Top Bar Contract: Brand wordmark | 5 concise nav links | 1 primary CTA */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="flex items-center gap-2.5 text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded"
+            className="flex items-center gap-2.5 text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             <BedFinderLogo className="w-8 h-8 shrink-0" />
             <span>BedFinder</span>
@@ -224,49 +242,35 @@ export default function App() {
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
           >
-            <a
-              href="#results"
-              className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              Find Beds
+            <a href="#top" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              Home
             </a>
-            <a
-              href="#cities"
-              className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              Cities
+            <a href="#results" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              Find Hospitals
             </a>
-            <a
-              href="#api-reference"
-              className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              API Reference
+            <a href="#my-requests" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              My Requests
             </a>
-            <a
-              href="#java-project"
-              className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              Java Project
+            <a href="#admin" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              Admin
+            </a>
+            <a href="#about" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              About
             </a>
           </nav>
 
           <button
             type="button"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            onClick={() => openBooking(hospitals[0] || allHospitals[0] || null)}
+            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <RefreshCw
-              className={`w-4 h-4 shrink-0 ${refreshing ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{refreshing ? 'Refreshing...' : 'Refresh Beds'}</span>
+            Request Bed
           </button>
         </div>
       </header>
 
       <main id="top" className="flex-1">
-        {/* Clear Demonstration Data Notice */}
+        {/* Clear Demonstration Data Banner */}
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5">
           <div
             role="note"
@@ -274,7 +278,7 @@ export default function App() {
           >
             <Info className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
             <p>
-              <strong>Demonstration Data Only:</strong> Hospital names, bed counts, and phone numbers shown in BedFinder are sample records for educational use. They are not real-time medical availability—always call a hospital directly during an emergency.
+              <strong>Demonstration Data Notice:</strong> All hospitals, phone numbers, and bed counts shown here are sample demonstration records—not real-time hospital availability. Submitting a request creates a <strong>Pending</strong> request until confirmed by an authorised hospital administrator.
             </p>
           </div>
         </div>
@@ -284,28 +288,23 @@ export default function App() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
             <div className="lg:col-span-7 flex flex-col justify-center">
               <p className="text-sm font-semibold text-blue-700">
-                Hospital Bed Availability Directory
+                Smart Hospital Bed Search &amp; Booking
               </p>
               <h1
                 className="mt-2 font-display font-bold tracking-tight text-slate-900 leading-[1.12]"
-                style={{ fontSize: 'clamp(2rem, 3.8vw, 3.15rem)', textWrap: 'balance' }}
+                style={{ fontSize: 'clamp(2rem, 3.8vw, 3.1rem)', textWrap: 'balance' }}
               >
-                Check open hospital beds across your city in seconds
+                Search available hospital beds and request one online
               </h1>
               <p className="mt-4 text-base text-slate-600 leading-relaxed max-w-xl">
-                Search by city to review General, ICU, and Emergency bed counts from a structured REST API—paired with the complete Java <code className="font-mono text-sm text-slate-800">HttpServer</code> and Maven source code.
+                Compare General, ICU, and Emergency bed availability across hospitals in your city, submit a bed request with a unique tracking ID, and check approval status anytime.
               </p>
 
               <form onSubmit={handleSearchSubmit} noValidate className="mt-6">
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <div className="relative flex-1">
-                    <Search
-                      className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                    <label htmlFor="city-search-input" className="sr-only">
-                      Enter city name
-                    </label>
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                    <label htmlFor="city-search-input" className="sr-only">Enter city name</label>
                     <input
                       id="city-search-input"
                       type="text"
@@ -314,8 +313,8 @@ export default function App() {
                         setCityInput(e.target.value);
                         if (validationError) setValidationError(null);
                       }}
-                      placeholder="Enter city (e.g. Bengaluru, Tumakuru)"
-                      className="w-full h-11 pl-10 pr-9 rounded-lg border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+                      placeholder="Enter city (Bengaluru, Tumakuru, Mysuru)"
+                      className="w-full h-11 pl-10 pr-9 rounded-lg border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                     {cityInput && (
                       <button
@@ -330,14 +329,14 @@ export default function App() {
                   </div>
                   <button
                     type="submit"
-                    className="h-11 px-6 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                    className="h-11 px-6 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Search
                   </button>
                   <button
                     type="button"
                     onClick={handleShowAllCities}
-                    className="h-11 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    className="h-11 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     All Cities
                   </button>
@@ -345,14 +344,14 @@ export default function App() {
 
                 {validationError && (
                   <p role="alert" className="mt-2.5 flex items-center gap-1.5 text-sm text-red-700">
-                    <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{validationError}</span>
                   </p>
                 )}
               </form>
 
               <div className="mt-5 flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-slate-500 mr-1">Popular searches:</span>
+                <span className="text-slate-500 mr-1">Try city:</span>
                 {['Bengaluru', 'Tumakuru', 'Mysuru', 'Mangaluru', 'Hubballi'].map((city) => {
                   const isActive = activeCity.toLowerCase() === city.toLowerCase();
                   return (
@@ -385,18 +384,14 @@ export default function App() {
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center">
                   <Building2 className="w-12 h-12 text-blue-600 mb-3" aria-hidden="true" />
-                  <p className="font-display font-semibold text-slate-900">
-                    BedFinder Directory
-                  </p>
-                  <p className="text-sm text-slate-600 mt-1">
-                    Demonstration bed availability across Karnataka cities
-                  </p>
+                  <p className="font-display font-semibold text-slate-900">BedFinder Platform</p>
+                  <p className="text-sm text-slate-600 mt-1">Search, request, and manage demonstration hospital beds</p>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Full-width 4-Column Summary Row */}
+          {/* 4-Column Total Available Beds Dashboard */}
           <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs font-medium text-slate-500">Hospitals Matched</div>
@@ -407,7 +402,6 @@ export default function App() {
                 {matchedCity || (activeCity ? `No match for "${activeCity}"` : 'All demo cities')}
               </div>
             </div>
-
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs font-medium text-slate-500">General Beds Open</div>
               <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-blue-700">
@@ -415,7 +409,6 @@ export default function App() {
               </div>
               <div className="mt-1 text-xs text-slate-500">Standard inpatient wards</div>
             </div>
-
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs font-medium text-slate-500">ICU Beds Open</div>
               <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-slate-900">
@@ -423,7 +416,6 @@ export default function App() {
               </div>
               <div className="mt-1 text-xs text-slate-500">Critical care units</div>
             </div>
-
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs font-medium text-slate-500">Emergency Beds Open</div>
               <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-slate-900">
@@ -434,7 +426,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* Results Section */}
+        {/* Hospital Search Results */}
         <section id="results" className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-4 border-y border-slate-200">
             <div
@@ -451,10 +443,8 @@ export default function App() {
                     role="tab"
                     aria-selected={isSelected}
                     onClick={() => handleCategoryChange(tab.key)}
-                    className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                    className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
+                      isSelected ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     {tab.label}
@@ -463,13 +453,19 @@ export default function App() {
               })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-              <span>Last refreshed:</span>
-              <span className="font-mono tabular-nums text-slate-700">
-                {formatTimestamp(lastUpdated)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>Sample demonstration data</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="text-xs text-slate-500">
+                Updated <span className="font-mono tabular-nums text-slate-700">{formatTimestamp(lastUpdated)}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                {refreshing ? 'Refreshing...' : 'Refresh Availability'}
+              </button>
             </div>
           </div>
 
@@ -480,16 +476,9 @@ export default function App() {
           )}
 
           {networkError && (
-            <div
-              role="alert"
-              className="mt-6 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
+            <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 flex items-center justify-between gap-3">
               <span>{networkError}</span>
-              <button
-                type="button"
-                onClick={() => fetchHospitals(activeCity, activeCategory)}
-                className="px-4 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
-              >
+              <button type="button" onClick={reloadEverything} className="px-4 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold cursor-pointer">
                 Retry
               </button>
             </div>
@@ -497,15 +486,10 @@ export default function App() {
 
           {loading ? (
             <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5" aria-busy="true">
-              {[1, 2, 3, 4].map((skeleton) => (
-                <div
-                  key={skeleton}
-                  className="bg-white border border-slate-200 rounded-xl p-5 animate-pulse"
-                >
+              {[1, 2, 3, 4].map((s) => (
+                <div key={s} className="bg-white border border-slate-200 rounded-xl p-5 animate-pulse">
                   <div className="h-3 w-40 bg-slate-200 rounded" />
                   <div className="mt-2 h-5 w-64 bg-slate-200 rounded" />
-                  <div className="mt-4 h-3 w-full bg-slate-100 rounded" />
-                  <div className="mt-2 h-3 w-36 bg-slate-100 rounded" />
                   <div className="mt-6 pt-4 border-t border-slate-100 grid grid-cols-3 gap-4">
                     <div className="h-10 bg-slate-100 rounded" />
                     <div className="h-10 bg-slate-100 rounded" />
@@ -516,42 +500,21 @@ export default function App() {
             </div>
           ) : !networkError && hospitals.length === 0 ? (
             <div className="mt-6 bg-white border border-slate-200 rounded-xl p-10 text-center">
-              <Building2 className="w-10 h-10 text-slate-300 mx-auto" aria-hidden="true" />
+              <Building2 className="w-10 h-10 text-slate-300 mx-auto" />
               <h2 className="mt-3 font-display text-lg font-semibold text-slate-900">
                 No hospitals found
               </h2>
               <p className="mt-1.5 text-sm text-slate-600 max-w-md mx-auto">
-                {activeCity
-                  ? `We did not find any demonstration hospital records for "${activeCity}"${
-                      activeCategory !== 'all' ? ` with open ${activeCategory.toUpperCase()} beds` : ''
-                    }. Unrelated cities are never shown.`
-                  : 'No hospitals matched the selected bed category.'}
+                No demonstration hospital records matched &ldquo;{activeCity}&rdquo;. Unrelated cities are never displayed.
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleSelectCity('Bengaluru')}
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium cursor-pointer"
-                >
+                <button type="button" onClick={() => handleSelectCity('Bengaluru')} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium cursor-pointer">
                   Search Bengaluru
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectCity('Tumakuru')}
-                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium cursor-pointer"
-                >
+                <button type="button" onClick={() => handleSelectCity('Tumakuru')} className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium cursor-pointer">
                   Search Tumakuru
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCityInput('');
-                    setActiveCity('');
-                    setActiveCategory('all');
-                    fetchHospitals('', 'all');
-                  }}
-                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium cursor-pointer"
-                >
+                <button type="button" onClick={() => { setCityInput(''); setActiveCity(''); setActiveCategory('all'); fetchHospitals('', 'all'); }} className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium cursor-pointer">
                   Show All Cities
                 </button>
               </div>
@@ -563,26 +526,30 @@ export default function App() {
                   key={hospital.id}
                   hospital={hospital}
                   activeCategory={activeCategory}
+                  onViewDetails={setDetailsHospital}
+                  onRequestBed={(h) => openBooking(h)}
                 />
               ))}
             </div>
           )}
         </section>
 
-        {/* Cities Directory Section */}
-        <section
-          id="cities"
-          className="max-w-6xl mx-auto px-4 sm:px-6 py-12 border-t border-slate-200"
-        >
+        {/* Track Requests */}
+        <MyRequestsSection recentRequestIds={recentRequestIds} />
+
+        {/* Admin Dashboard */}
+        <AdminDashboard hospitals={allHospitals} onDataChanged={reloadEverything} />
+
+        {/* Cities Table */}
+        <section id="cities" className="max-w-6xl mx-auto px-4 sm:px-6 py-12 border-t border-slate-200">
           <div className="max-w-2xl">
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Demonstration Cities Coverage
             </h2>
             <p className="mt-2 text-slate-600">
-              Select any city below to filter hospitals strictly to that location. Alternate spellings such as Bangalore and Tumkur are also supported.
+              Select any city to filter strictly to hospitals located there.
             </p>
           </div>
-
           <div className="mt-6 overflow-x-auto bg-white border border-slate-200 rounded-xl">
             <table className="w-full text-left text-sm">
               <thead>
@@ -598,37 +565,19 @@ export default function App() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {cities.map((c) => (
-                  <tr key={c.city} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{c.city}</div>
-                      <div className="text-xs text-slate-500">
-                        {c.state}
-                        {c.aliases.length > 0 ? ` · Also matches ${c.aliases.join(', ')}` : ''}
-                      </div>
+                  <tr key={c.city} className="hover:bg-slate-50/80">
+                    <td className="py-3 px-4 font-semibold text-slate-900">
+                      {c.city}
+                      <span className="block text-xs font-normal text-slate-500">{c.state}</span>
                     </td>
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {c.hospitalCount}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {c.generalAvailable}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {c.icuAvailable}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {c.emergencyAvailable}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-semibold tabular-nums text-blue-700">
-                      {c.totalAvailable}
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleSelectCity(c.city)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900 whitespace-nowrap cursor-pointer"
-                      >
-                        <span>View</span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    <td className="py-3 px-4 text-right font-mono tabular-nums">{c.hospitalCount}</td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums">{c.generalAvailable}</td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums">{c.icuAvailable}</td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums">{c.emergencyAvailable}</td>
+                    <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-blue-700">{c.totalAvailable}</td>
+                    <td className="py-3 px-4 text-right">
+                      <button type="button" onClick={() => handleSelectCity(c.city)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 cursor-pointer">
+                        View <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </td>
                   </tr>
@@ -638,41 +587,60 @@ export default function App() {
           </div>
         </section>
 
-        {/* Live API Explorer */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <ApiExplorer
-            onAfterRefresh={() => {
-              fetchCities();
-              fetchHospitals(activeCity, activeCategory);
-              showToast('Refreshed via POST /api/hospitals/refresh.');
-            }}
-          />
-        </div>
-
-        {/* Complete Java + Maven Project Viewer */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <JavaProjectViewer />
-        </div>
+        {/* About & Contact */}
+        <section id="about" className="max-w-6xl mx-auto px-4 sm:px-6 py-12 border-t border-slate-200">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-slate-900">About BedFinder</h2>
+              <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                BedFinder helps patients and families quickly find hospitals by city, compare General, ICU, and Emergency bed availability, and submit structured bed requests with live status tracking. Hospital administrators can review requests and keep bed availability up to date from a dedicated dashboard.
+              </p>
+            </div>
+            <div>
+              <h2 className="font-display text-2xl font-bold text-slate-900">Contact (Demo Desk)</h2>
+              <div className="mt-3 space-y-2 text-sm text-slate-600">
+                <div className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-blue-600" />
+                  <span>support.demo@bedfinder.example</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Phone className="w-4 h-4 text-blue-600" />
+                  <span className="font-mono">080-5550-0000 (Demonstration only)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white mt-8">
+      <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <div className="flex items-center gap-2">
             <BedFinderLogo className="w-5 h-5" />
             <span className="font-semibold text-slate-700">BedFinder</span>
             <span aria-hidden="true">·</span>
-            <span>Educational demonstration data only</span>
+            <span>Smart Hospital Bed Search &amp; Booking</span>
           </div>
-          <div>Java HttpServer + Maven source included under java-bedfinder/</div>
+          <div>All displayed bed counts are demonstration data</div>
         </div>
       </footer>
 
+      <HospitalDetailsModal
+        hospital={detailsHospital}
+        onClose={() => setDetailsHospital(null)}
+        onRequestBed={(h) => openBooking(h)}
+      />
+
+      <BookingModal
+        open={bookingModalOpen}
+        hospitals={allHospitals}
+        initialHospital={bookingInitialHospital}
+        onClose={() => setBookingModalOpen(false)}
+        onBookingCreated={handleBookingCreated}
+      />
+
       {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 right-5 z-40 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-sm font-medium shadow-lg"
-        >
+        <div role="status" aria-live="polite" className="fixed bottom-5 right-5 z-40 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-sm font-medium shadow-lg">
           {toastMessage}
         </div>
       )}

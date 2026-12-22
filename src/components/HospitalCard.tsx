@@ -5,6 +5,8 @@ import type { BedCategoryKey, HospitalRecord } from '../types';
 interface HospitalCardProps {
   hospital: HospitalRecord;
   activeCategory: BedCategoryKey;
+  onViewDetails: (hospital: HospitalRecord) => void;
+  onRequestBed: (hospital: HospitalRecord) => void;
 }
 
 function getBedStatus(available: number, total: number): {
@@ -13,28 +15,21 @@ function getBedStatus(available: number, total: number): {
   barClass: string;
 } {
   if (available <= 0) {
-    return {
-      label: 'Full',
-      textClass: 'text-red-700',
-      barClass: 'bg-red-600',
-    };
+    return { label: 'Full', textClass: 'text-red-700', barClass: 'bg-red-600' };
   }
   const ratio = total > 0 ? available / total : 0;
   if (ratio <= 0.25 || available <= 2) {
-    return {
-      label: 'Limited',
-      textClass: 'text-amber-700',
-      barClass: 'bg-amber-500',
-    };
+    return { label: 'Limited', textClass: 'text-amber-700', barClass: 'bg-amber-500' };
   }
-  return {
-    label: 'Available',
-    textClass: 'text-emerald-700',
-    barClass: 'bg-emerald-600',
-  };
+  return { label: 'Available', textClass: 'text-emerald-700', barClass: 'bg-emerald-600' };
 }
 
-export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
+export function HospitalCard({
+  hospital,
+  activeCategory,
+  onViewDetails,
+  onRequestBed,
+}: HospitalCardProps) {
   const [copiedPhone, setCopiedPhone] = useState(false);
 
   const handleCopyPhone = async () => {
@@ -43,7 +38,7 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
       setCopiedPhone(true);
       setTimeout(() => setCopiedPhone(false), 1800);
     } catch {
-      // Clipboard may be restricted in some preview iframes
+      // Clipboard may be restricted in iframe
     }
   };
 
@@ -54,24 +49,9 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
     available: number;
     total: number;
   }> = [
-    {
-      key: 'general',
-      label: 'General',
-      available: hospital.beds.general.available,
-      total: hospital.beds.general.total,
-    },
-    {
-      key: 'icu',
-      label: 'ICU',
-      available: hospital.beds.icu.available,
-      total: hospital.beds.icu.total,
-    },
-    {
-      key: 'emergency',
-      label: 'Emergency',
-      available: hospital.beds.emergency.available,
-      total: hospital.beds.emergency.total,
-    },
+    { key: 'general', label: 'General', available: hospital.beds.general.available, total: hospital.beds.general.total },
+    { key: 'icu', label: 'ICU', available: hospital.beds.icu.available, total: hospital.beds.icu.total },
+    { key: 'emergency', label: 'Emergency', available: hospital.beds.emergency.available, total: hospital.beds.emergency.total },
   ];
 
   return (
@@ -98,7 +78,7 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
         </div>
       </div>
 
-      <div className="mt-4 space-y-2 text-sm text-slate-600">
+      <div className="mt-3.5 space-y-1.5 text-sm text-slate-600">
         <div className="flex items-start gap-2">
           <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{hospital.address}</span>
@@ -114,8 +94,7 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
           <button
             type="button"
             onClick={handleCopyPhone}
-            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded"
-            aria-label={`Copy demo phone number for ${hospital.name}`}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copiedPhone ? (
               <>
@@ -132,7 +111,7 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
         </div>
       </div>
 
-      <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-3 gap-4">
+      <div className="mt-4 pt-4 border-t border-slate-100 grid grid-cols-3 gap-4">
         {categories.map((cat) => {
           const status = getBedStatus(cat.available, cat.total);
           const pct = cat.total > 0 ? Math.round((cat.available / cat.total) * 100) : 0;
@@ -140,7 +119,7 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
           return (
             <div
               key={cat.key}
-              className={`min-w-0 ${isHighlighted ? 'opacity-100' : activeCategory === 'all' ? 'opacity-100' : 'opacity-55'}`}
+              className={`min-w-0 ${activeCategory === 'all' || isHighlighted ? 'opacity-100' : 'opacity-55'}`}
             >
               <div className="flex items-baseline justify-between gap-1">
                 <span className={`text-xs font-medium ${isHighlighted ? 'text-blue-700' : 'text-slate-600'}`}>
@@ -154,7 +133,7 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
                 {cat.available}
                 <span className="text-xs font-normal text-slate-400">/{cat.total}</span>
               </div>
-              <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${status.barClass}`}
                   style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
@@ -163,6 +142,24 @@ export function HospitalCard({ hospital, activeCategory }: HospitalCardProps) {
             </div>
           );
         })}
+      </div>
+
+      <div className="mt-5 pt-4 border-t border-slate-100 flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => onViewDetails(hospital)}
+          className="flex-1 h-10 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors"
+        >
+          View Details
+        </button>
+        <button
+          type="button"
+          onClick={() => onRequestBed(hospital)}
+          disabled={hospital.totalAvailable === 0}
+          className="flex-1 h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-semibold whitespace-nowrap cursor-pointer disabled:cursor-not-allowed transition-colors"
+        >
+          Request Bed
+        </button>
       </div>
     </article>
   );

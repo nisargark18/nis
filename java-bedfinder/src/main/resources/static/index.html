@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BedFinder — Smart Hospital Bed Search &amp; Booking</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand">
+        <span class="brand-name">BedFinder</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#hospitals">Find Hospitals</a>
+        <a href="#requests">My Requests</a>
+        <a href="#admin">Admin</a>
+      </nav>
+      <button id="refreshBtn" type="button" class="btn btn-primary">Refresh Beds</button>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <section class="demo-notice" role="note">
+      <strong>Demonstration Data Notice:</strong> All hospital records and bed counts are sample demonstration data for educational use—never real-time medical availability. A bed request starts as <strong>Pending</strong> until approved by an authorised administrator.
+    </section>
+
+    <section class="hero">
+      <h1>Search hospitals &amp; submit bed requests online</h1>
+      <p class="subtitle">Served directly from Java HttpServer + SQLite on the same origin to avoid CORS errors.</p>
+      <form id="searchForm" class="search-form" novalidate>
+        <input id="cityInput" type="text" placeholder="Enter city (Bengaluru, Tumakuru, Mysuru)" autocomplete="off" />
+        <button type="submit" class="btn btn-primary">Search</button>
+        <button id="allCitiesBtn" type="button" class="btn btn-secondary">All Cities</button>
+      </form>
+      <p id="searchError" class="error-text" hidden></p>
+    </section>
+
+    <section id="hospitals">
+      <div id="hospitalList" class="hospital-grid"></div>
+    </section>
+
+    <section id="requests" class="panel">
+      <h2>Track Bed Request Status</h2>
+      <form id="trackForm" class="search-form">
+        <input id="requestIdInput" type="text" placeholder="Enter Request ID (e.g. BF-2026-A1B2C3)" />
+        <button type="submit" class="btn btn-primary">Check Status</button>
+      </form>
+      <div id="trackResult" class="result-box" hidden></div>
+    </section>
+
+    <section id="admin" class="panel">
+      <h2>Admin Portal</h2>
+      <p class="subtitle">Sign in using the password configured in the <code>BEDFINDER_ADMIN_PASSWORD</code> environment variable.</p>
+      <form id="adminLoginForm" class="search-form">
+        <input id="adminPassword" type="password" placeholder="Admin password" required />
+        <button type="submit" class="btn btn-primary">Sign In</button>
+      </form>
+      <div id="adminBookings" class="result-box" hidden></div>
+    </section>
+  </main>
+
+  <dialog id="bookingDialog" class="dialog">
+    <form id="bookingForm" method="dialog" class="dialog-form">
+      <h3 id="bookingHospitalTitle">Request Bed</h3>
+      <input type="hidden" id="bookingHospitalId" />
+      <label>Patient Name <input id="patientName" required /></label>
+      <label>Age <input id="patientAge" type="number" min="0" max="125" required /></label>
+      <label>Contact Number <input id="contactNumber" required /></label>
+      <label>Bed Category
+        <select id="bedCategory">
+          <option value="general">General</option>
+          <option value="icu">ICU</option>
+          <option value="emergency">Emergency</option>
+        </select>
+      </label>
+      <label>Beds Requested <input id="bedsRequested" type="number" min="1" max="5" value="1" required /></label>
+      <label>Notes <textarea id="bookingNotes" rows="2"></textarea></label>
+      <div class="dialog-actions">
+        <button type="button" id="cancelBookingBtn" class="btn btn-secondary">Cancel</button>
+        <button type="submit" class="btn btn-primary">Submit Request</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
