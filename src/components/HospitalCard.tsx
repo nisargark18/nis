@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MapPin, Phone, Check, Copy } from 'lucide-react';
+import { MapPin, Phone, Check, Copy, Route } from 'lucide-react';
 import type { BedCategoryKey, HospitalRecord } from '../types';
 
 interface HospitalCardProps {
@@ -7,6 +7,7 @@ interface HospitalCardProps {
   activeCategory: BedCategoryKey;
   onViewDetails: (hospital: HospitalRecord) => void;
   onRequestBed: (hospital: HospitalRecord) => void;
+  onRouteOnMap?: (hospital: HospitalRecord) => void;
 }
 
 function getBedStatus(available: number, total: number): {
@@ -29,6 +30,7 @@ export function HospitalCard({
   activeCategory,
   onViewDetails,
   onRequestBed,
+  onRouteOnMap,
 }: HospitalCardProps) {
   const [copiedPhone, setCopiedPhone] = useState(false);
 
@@ -144,19 +146,31 @@ export function HospitalCard({
         })}
       </div>
 
-      <div className="mt-5 pt-4 border-t border-slate-100 flex items-center gap-2.5">
+      <div className="mt-5 pt-4 border-t border-slate-100 flex items-center gap-2">
         <button
           type="button"
           onClick={() => onViewDetails(hospital)}
-          className="flex-1 h-10 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors"
+          className="flex-1 h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors"
         >
           View Details
         </button>
+        {onRouteOnMap && (
+          <button
+            type="button"
+            onClick={() => onRouteOnMap(hospital)}
+            title="Show driving route on Live GPS map"
+            aria-label={`Route to ${hospital.name} on map`}
+            className="h-10 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-sm font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Route className="w-4 h-4" aria-hidden="true" />
+            <span>Route</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onRequestBed(hospital)}
           disabled={hospital.totalAvailable === 0}
-          className="flex-1 h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-semibold whitespace-nowrap cursor-pointer disabled:cursor-not-allowed transition-colors"
+          className="flex-1 h-10 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-semibold whitespace-nowrap cursor-pointer disabled:cursor-not-allowed transition-colors"
         >
           Request Bed
         </button>

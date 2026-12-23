@@ -1,16 +1,18 @@
-import { X, MapPin, Phone, Mail, CheckCircle2 } from 'lucide-react';
+import { X, MapPin, Phone, Mail, CheckCircle2, Route } from 'lucide-react';
 import type { HospitalRecord } from '../types';
 
 interface HospitalDetailsModalProps {
   hospital: HospitalRecord | null;
   onClose: () => void;
   onRequestBed: (hospital: HospitalRecord) => void;
+  onRouteOnMap?: (hospital: HospitalRecord) => void;
 }
 
 export function HospitalDetailsModal({
   hospital,
   onClose,
   onRequestBed,
+  onRouteOnMap,
 }: HospitalDetailsModalProps) {
   if (!hospital) return null;
 
@@ -102,7 +104,20 @@ export function HospitalDetailsModal({
           </p>
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2.5">
+          {onRouteOnMap && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onRouteOnMap(hospital);
+              }}
+              className="mr-auto inline-flex items-center gap-1.5 h-10 px-4 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-sm font-medium cursor-pointer"
+            >
+              <Route className="w-4 h-4" aria-hidden="true" />
+              Route on Map
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}

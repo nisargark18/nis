@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Mail,
   Phone,
+  LogOut,
 } from 'lucide-react';
 import { BedFinderLogo } from './components/BedFinderLogo';
 import { HospitalCard } from './components/HospitalCard';
@@ -17,6 +18,12 @@ import { HospitalDetailsModal } from './components/HospitalDetailsModal';
 import { BookingModal } from './components/BookingModal';
 import { MyRequestsSection } from './components/MyRequestsSection';
 import { AdminDashboard } from './components/AdminDashboard';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { LiveGpsTracker } from './components/LiveGpsTracker';
+import type { LiveGpsFix, RouteDestinationTarget } from './components/LiveGpsTracker';
+import { LoginPage } from './components/LoginPage';
+import { MyProfileSection } from './components/MyProfileSection';
 import type {
   BedCategoryKey,
   BookingRecord,
@@ -24,6 +31,7 @@ import type {
   CitySummary,
   HospitalRecord,
   HospitalSearchResponse,
+  UserProfile,
 } from './types';
 
 const HERO_IMAGE_PATH = '/src/assets/images/hero_hospital_atrium_1797959094645.jpg';
@@ -83,11 +91,25 @@ export default function App() {
   const [heroImageFailed, setHeroImageFailed] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Session held strictly in React memory (never persisted in localStorage/sessionStorage)
+  const [authToken, setAuthToken] = useState<string>('');
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+
   // Modals & request history
   const [detailsHospital, setDetailsHospital] = useState<HospitalRecord | null>(null);
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [bookingInitialHospital, setBookingInitialHospital] = useState<HospitalRecord | null>(null);
   const [recentRequestIds, setRecentRequestIds] = useState<string[]>([]);
+  const [routeDestination, setRouteDestination] = useState<RouteDestinationTarget | null>(null);
+  const [latestGpsFix, setLatestGpsFix] = useState<LiveGpsFix | null>(null);
+  const [ordersRefreshNonce, setOrdersRefreshNonce] = useState(0);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const handleQuota = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -202,7 +224,10 @@ export default function App() {
     setRefreshing(true);
     setNetworkError(null);
     try {
-      const res = await fetch('/api/hospitals/refresh', { method: 'POST' });
+      const res = await fetch('/api/hospitals/refresh', {
+        method: 'POST',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      });
       if (!res.ok) throw new Error('Refresh failed');
       await reloadEverything();
       showToast('Demonstration bed availability updated.');
@@ -211,6 +236,32 @@ export default function App() {
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const handleAuthSuccess = (token: string, user: UserProfile) => {
+    setAuthToken(token);
+    setCurrentUser(user);
+    reloadEverything();
+    showToast(`Welcome, ${user.fullName}.`);
+  };
+
+  const handleSignOut = async () => {
+    try {
+      if (authToken) {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+      }
+    } catch {
+      // Clear local session regardless of network outcome
+    }
+    setAuthToken('');
+    setCurrentUser(null);
+    setBookingModalOpen(false);
+    setDetailsHospital(null);
+    setRouteDestination(null);
+    setLatestGpsFix(null);
   };
 
   const openBooking = (hospital: HospitalRecord | null) => {
@@ -222,11 +273,47 @@ export default function App() {
     setRecentRequestIds((prev) =>
       prev.includes(booking.requestId) ? prev : [booking.requestId, ...prev]
     );
+    setOrdersRefreshNonce((n) => n + 1);
     showToast(`Request ${booking.requestId} submitted (Pending review).`);
   };
 
+  const handleRouteOnMap = (hospital: HospitalRecord) => {
+    setRouteDestination({
+      id: `dir-${hospital.id}`,
+      label: hospital.name,
+      address: `${hospital.address}, ${hospital.city}`,
+      source: 'directory',
+    });
+    document.getElementById('live-gps')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  if (!currentUser) {
+    return (
+      <>
+        <LoginPage onAuthSuccess={handleAuthSuccess} />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       {/* Top Bar Contract: Brand wordmark | 5 concise nav links | 1 primary CTA */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -242,11 +329,11 @@ export default function App() {
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
           >
-            <a href="#top" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
-              Home
-            </a>
             <a href="#results" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
               Find Hospitals
+            </a>
+            <a href="#live-gps" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              Live GPS
             </a>
             <a href="#my-requests" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
               My Requests
@@ -254,18 +341,29 @@ export default function App() {
             <a href="#admin" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
               Admin
             </a>
-            <a href="#about" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
-              About
+            <a href="#my-profile" className="hover:text-blue-700 transition-colors whitespace-nowrap shrink-0">
+              My Profile
             </a>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => openBooking(hospitals[0] || allHospitals[0] || null)}
-            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            Request Bed
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title={`Signed in as ${currentUser.fullName} (${currentUser.phone})`}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openBooking(hospitals[0] || allHospitals[0] || null)}
+              className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              Request Bed
+            </button>
+          </div>
         </div>
       </header>
 
@@ -457,6 +555,7 @@ export default function App() {
               <div className="text-xs text-slate-500">
                 Updated <span className="font-mono tabular-nums text-slate-700">{formatTimestamp(lastUpdated)}</span>
               </div>
+              <PWAInstallButton />
               <button
                 type="button"
                 onClick={handleRefresh}
@@ -528,11 +627,20 @@ export default function App() {
                   activeCategory={activeCategory}
                   onViewDetails={setDetailsHospital}
                   onRequestBed={(h) => openBooking(h)}
+                  onRouteOnMap={handleRouteOnMap}
                 />
               ))}
             </div>
           )}
         </section>
+
+        {/* Live GPS Tracking & Nearby Hospital Map */}
+        <LiveGpsTracker
+          selectedDestination={routeDestination}
+          onClearDestination={() => setRouteDestination(null)}
+          onSelectDestination={setRouteDestination}
+          onPositionChange={setLatestGpsFix}
+        />
 
         {/* Track Requests */}
         <MyRequestsSection recentRequestIds={recentRequestIds} />
@@ -595,6 +703,27 @@ export default function App() {
               <p className="mt-2 text-sm text-slate-600 leading-relaxed">
                 BedFinder helps patients and families quickly find hospitals by city, compare General, ICU, and Emergency bed availability, and submit structured bed requests with live status tracking. Hospital administrators can review requests and keep bed availability up to date from a dedicated dashboard.
               </p>
+              <p className="mt-3 text-xs text-slate-500 leading-relaxed">
+                Interactive maps, nearby hospital search, and driving routes use Google Maps Platform and are subject to the{' '}
+                <a
+                  href="https://maps.google.com/help/terms_maps/?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-blue-700"
+                >
+                  Google Maps End User Additional Terms of Service
+                </a>{' '}
+                and{' '}
+                <a
+                  href="https://policies.google.com/privacy?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-blue-700"
+                >
+                  Google Privacy Policy
+                </a>
+                .
+              </p>
             </div>
             <div>
               <h2 className="font-display text-2xl font-bold text-slate-900">Contact (Demo Desk)</h2>
@@ -611,6 +740,21 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* My Profile, Bed Orders & GPS (at the end) */}
+        <MyProfileSection
+          authToken={authToken}
+          latestGpsFix={latestGpsFix}
+          ordersRefreshNonce={ordersRefreshNonce}
+          onProfileUpdated={(updatedName) => {
+            setCurrentUser((prev) => (prev ? { ...prev, fullName: updatedName } : prev));
+          }}
+          onJumpToGps={() =>
+            document.getElementById('live-gps')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+          onRequestBed={() => openBooking(hospitals[0] || allHospitals[0] || null)}
+          onSignOut={handleSignOut}
+        />
       </main>
 
       <footer className="border-t border-slate-200 bg-white">
@@ -629,12 +773,15 @@ export default function App() {
         hospital={detailsHospital}
         onClose={() => setDetailsHospital(null)}
         onRequestBed={(h) => openBooking(h)}
+        onRouteOnMap={handleRouteOnMap}
       />
 
       <BookingModal
         open={bookingModalOpen}
         hospitals={allHospitals}
         initialHospital={bookingInitialHospital}
+        authToken={authToken}
+        defaultUser={currentUser}
         onClose={() => setBookingModalOpen(false)}
         onBookingCreated={handleBookingCreated}
       />
@@ -644,6 +791,8 @@ export default function App() {
           {toastMessage}
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

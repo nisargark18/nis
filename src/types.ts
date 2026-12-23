@@ -89,3 +89,41 @@ export interface AdminStatusResponse {
   username: string | null;
   role: string | null;
 }
+
+export interface UserProfile {
+  id: number;
+  fullName: string;
+  phone: string;
+  role: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserProfile;
+}
+
+export interface SavedGpsLocation {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  updatedAt: string;
+}
+
+export interface PatientProfileData {
+  id: number;
+  fullName: string;
+  phone: string;
+  role: string;
+  age: number | null;
+  bloodGroup: string;
+  city: string;
+  emergencyContact: string;
+  savedLocation: SavedGpsLocation | null;
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+export interface ProfileResponse {
+  profile: PatientProfileData;
+  orders: BookingRecord[];
+}

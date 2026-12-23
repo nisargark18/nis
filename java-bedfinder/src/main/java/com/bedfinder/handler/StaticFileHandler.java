@@ -6,59 +6,120 @@ import com.sun.net.httpserver.HttpHandler;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Locale;
 
 /**
- * Serves static frontend assets (HTML, CSS, JS) directly from src/main/resources/static/
- * on the same origin as the REST API, avoiding unnecessary CORS issues.
+ * Serves the built frontend (../dist or ./dist) when present, falling back to classpath /static resources.
+ * Enforces strict normalized path confinement to prevent directory traversal.
  */
 public class StaticFileHandler implements HttpHandler {
 
-    private static final String BASE_PATH = "/static";
+    private final Path diskRoot;
+
+    public StaticFileHandler() {
+        Path parentDist = Paths.get("..", "dist").toAbsolutePath().normalize();
+        Path localDist = Paths.get("dist").toAbsolutePath().normalize();
+        if (Files.isDirectory(localDist)) {
+            this.diskRoot = localDist;
+        } else if (Files.isDirectory(parentDist)) {
+            this.diskRoot = parentDist;
+        } else {
+            this.diskRoot = null;
+        }
+    }
 
     @Override
-    public void handle(HttpExchange exchange) throws IOException {
-        String reqPath = exchange.getRequestURI().getPath();
-        if (reqPath == null || "/".equals(reqPath)) {
-            reqPath = "/index.html";
+    public void handle(HttpExchange ex) throws IOException {
+        String rawPath = ex.getRequestURI().getPath();
+        if (rawPath == null || rawPath.isEmpty()) {
+            rawPath = "/";
         }
-
-        // Prevent path traversal attempts
-        if (reqPath.contains("..") || reqPath.contains("\\")) {
-            sendText(exchange, 400, "Invalid path");
+        if (rawPath.startsWith("/api/")) {
+            HttpUtil.sendError(ex, 404, "NOT_FOUND", "API endpoint not found.");
+            return;
+        }
+        if (rawPath.contains("\0") || rawPath.contains("..")) {
+            HttpUtil.sendError(ex, 400, "INVALID_PATH", "Invalid request path.");
             return;
         }
 
-        String resourcePath = BASE_PATH + (reqPath.startsWith("/") ? reqPath : "/" + reqPath);
-        try (InputStream is = StaticFileHandler.class.getResourceAsStream(resourcePath)) {
-            if (is == null) {
-                sendText(exchange, 404, "File not found: " + reqPath);
+        String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
+        if (!"GET".equals(method) && !"HEAD".equals(method)) {
+            HttpUtil.sendMethodNotAllowed(ex);
+            return;
+        }
+
+        String rel = rawPath.equals("/") ? "index.html" : rawPath.substring(1);
+
+        // 1. Try disk dist/ bundle with strict base-directory confinement
+        if (diskRoot != null) {
+            Path resolved = diskRoot.resolve(rel).normalize();
+            if (!resolved.startsWith(diskRoot)) {
+                HttpUtil.sendError(ex, 403, "FORBIDDEN", "Access denied.");
                 return;
             }
-            byte[] bytes = is.readAllBytes();
-            exchange.getResponseHeaders().set("Content-Type", mimeType(reqPath));
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (OutputStream os = exchange.getResponseBody()) {
-                os.write(bytes);
+            if (Files.isRegularFile(resolved)) {
+                sendBytes(ex, method, contentTypeFor(resolved.getFileName().toString()), Files.readAllBytes(resolved));
+                return;
+            }
+            if (!rel.contains(".")) {
+                Path fallback = diskRoot.resolve("index.html").normalize();
+                if (fallback.startsWith(diskRoot) && Files.isRegularFile(fallback)) {
+                    sendBytes(ex, method, "text/html; charset=utf-8", Files.readAllBytes(fallback));
+                    return;
+                }
             }
         }
-    }
 
-    private String mimeType(String path) {
-        if (path.endsWith(".html")) return "text/html; charset=UTF-8";
-        if (path.endsWith(".css")) return "text/css; charset=UTF-8";
-        if (path.endsWith(".js")) return "application/javascript; charset=UTF-8";
-        if (path.endsWith(".svg")) return "image/svg+xml";
-        if (path.endsWith(".png")) return "image/png";
-        return "application/octet-stream";
-    }
-
-    private void sendText(HttpExchange exchange, int status, String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=UTF-8");
-        exchange.sendResponseHeaders(status, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(bytes);
+        // 2. Fallback to classpath /static/ resources bundled with the Java server
+        String resourcePath = "/static/" + rel;
+        try (InputStream is = StaticFileHandler.class.getResourceAsStream(resourcePath)) {
+            if (is != null) {
+                sendBytes(ex, method, contentTypeFor(rel), is.readAllBytes());
+                return;
+            }
         }
+        if (!rel.contains(".")) {
+            try (InputStream is = StaticFileHandler.class.getResourceAsStream("/static/index.html")) {
+                if (is != null) {
+                    sendBytes(ex, method, "text/html; charset=utf-8", is.readAllBytes());
+                    return;
+                }
+            }
+        }
+
+        HttpUtil.sendError(ex, 404, "NOT_FOUND", "Static resource not found.");
+    }
+
+    private void sendBytes(HttpExchange ex, String method, String contentType, byte[] data) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", contentType);
+        ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+        if ("HEAD".equals(method)) {
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+            return;
+        }
+        ex.sendResponseHeaders(200, data.length);
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(data);
+        }
+    }
+
+    private String contentTypeFor(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+        if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript; charset=utf-8";
+        if (lower.endsWith(".json") || lower.endsWith(".webmanifest")) return "application/json; charset=utf-8";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        return "application/octet-stream";
     }
 }

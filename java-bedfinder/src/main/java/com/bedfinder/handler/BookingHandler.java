@@ -1,106 +1,131 @@
 package com.bedfinder.handler;
 
 import com.bedfinder.model.Booking;
+import com.bedfinder.service.AuthService;
 import com.bedfinder.service.BookingService;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
 /**
- * Handles public patient booking endpoints:
- *   POST /api/bookings
- *   GET  /api/bookings/{requestId}
+ * Handles POST /api/bookings (authenticated user) and GET /api/bookings/{requestId} (masked phone).
  */
 public class BookingHandler implements HttpHandler {
 
-    private final BookingService service;
-    private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
+    private final BookingService bookingService;
+    private final AuthService authService;
 
-    public BookingHandler(BookingService service) {
-        this.service = service;
+    public BookingHandler(BookingService bookingService, AuthService authService) {
+        this.bookingService = bookingService;
+        this.authService = authService;
     }
 
     @Override
-    public void handle(HttpExchange exchange) throws IOException {
-        String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
-        String path = exchange.getRequestURI().getPath();
+    public void handle(HttpExchange ex) throws IOException {
+        String path = ex.getRequestURI().getPath();
+        String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
 
         try {
-            if ("/api/bookings".equals(path) && "POST".equals(method)) {
-                String bodyText = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                JsonObject json = JsonParser.parseString(bodyText).getAsJsonObject();
-
-                Booking created = service.createRequest(
-                        getString(json, "hospitalId"),
-                        getString(json, "patientName"),
-                        json.get("age").getAsInt(),
-                        getString(json, "contactNumber"),
-                        getString(json, "bedCategory"),
-                        json.get("bedsRequested").getAsInt(),
-                        json.has("notes") ? json.get("notes").getAsString() : ""
-                );
-
-                Map<String, Object> response = new LinkedHashMap<>();
-                response.put("booking", created);
-                response.put("message", "Request submitted with status Pending. An authorised administrator must verify availability before confirmation.");
-                sendJson(exchange, 201, response);
-                return;
-            }
-
-            if (path.startsWith("/api/bookings/") && "GET".equals(method)) {
-                String requestId = path.substring("/api/bookings/".length()).trim();
-                Optional<Booking> found = service.findByRequestId(requestId, true);
-                if (found.isEmpty()) {
-                    sendError(exchange, 404, "NOT_FOUND", "No booking found with ID " + requestId);
+            if ("/api/bookings".equals(path) || "/api/bookings/".equals(path)) {
+                if (!"POST".equals(method)) {
+                    HttpUtil.sendMethodNotAllowed(ex);
                     return;
                 }
-                Map<String, Object> response = new LinkedHashMap<>();
-                response.put("booking", found.get());
-                sendJson(exchange, 200, response);
+                handleCreateBooking(ex);
                 return;
             }
 
-            sendError(exchange, 404, "NOT_FOUND", "Booking endpoint not found.");
-        } catch (IllegalArgumentException ex) {
-            sendError(exchange, 400, "VALIDATION_ERROR", ex.getMessage());
-        } catch (IllegalStateException ex) {
-            sendError(exchange, 409, "INSUFFICIENT_BEDS", ex.getMessage());
-        } catch (Exception ex) {
-            sendError(exchange, 400, "BAD_REQUEST", "Invalid booking request payload.");
+            if (path.startsWith("/api/bookings/")) {
+                if (!"GET".equals(method)) {
+                    HttpUtil.sendMethodNotAllowed(ex);
+                    return;
+                }
+                String requestId = path.substring("/api/bookings/".length()).trim();
+                handleTrackBooking(ex, requestId);
+                return;
+            }
+
+            HttpUtil.sendError(ex, 404, "NOT_FOUND", "Booking endpoint not found.");
+        } catch (IllegalArgumentException e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "Invalid booking request.";
+            int code = msg.toLowerCase(Locale.ROOT).contains("does not exist") ? 404 : 400;
+            HttpUtil.sendError(ex, code, code == 404 ? "NOT_FOUND" : "VALIDATION_ERROR", msg);
+        } catch (IllegalStateException e) {
+            HttpUtil.sendError(ex, 409, "INSUFFICIENT_BEDS", e.getMessage());
+        } catch (SQLException e) {
+            System.err.println("BookingHandler SQL error: " + e.getMessage());
+            HttpUtil.sendError(ex, 500, "DATABASE_ERROR", "A database error occurred while processing the booking.");
         }
     }
 
-    private String getString(JsonObject obj, String key) {
-        if (!obj.has(key) || obj.get(key).isJsonNull()) {
-            throw new IllegalArgumentException("Missing required field: " + key);
+    private void handleCreateBooking(HttpExchange ex) throws IOException, SQLException {
+        Optional<AuthService.UserSession> sessionOpt = authService.getUserSession(HttpUtil.extractBearerToken(ex));
+        if (sessionOpt.isEmpty()) {
+            HttpUtil.sendError(ex, 401, "UNAUTHORIZED", "Please sign in to perform this action.");
+            return;
         }
-        return obj.get(key).getAsString();
+        AuthService.UserSession session = sessionOpt.get();
+
+        JsonObject body = HttpUtil.parseJsonObject(ex);
+        String hospitalId = HttpUtil.getString(body, "hospitalId");
+        String patientName = HttpUtil.getString(body, "patientName");
+        Integer age = HttpUtil.getOptionalInt(body, "age");
+        String contactNumber = HttpUtil.getString(body, "contactNumber");
+        String bedCategory = HttpUtil.getString(body, "bedCategory");
+        Integer bedsRequested = HttpUtil.getOptionalInt(body, "bedsRequested");
+        String notes = HttpUtil.getString(body, "notes");
+
+        if (age == null) {
+            throw new IllegalArgumentException("Age must be a whole number between 0 and 125.");
+        }
+        if (bedsRequested == null) {
+            throw new IllegalArgumentException("Requested beds must be between 1 and 5.");
+        }
+
+        Booking created = bookingService.createRequest(
+                hospitalId,
+                session.userId(),
+                patientName,
+                age,
+                contactNumber,
+                bedCategory,
+                bedsRequested,
+                notes
+        );
+
+        // Mask phone in the immediate creation response to mirror the live backend contract.
+        String phone = created.getContactNumber();
+        if (phone != null) {
+            created.setContactNumber(phone.length() > 4
+                    ? "*".repeat(Math.max(4, phone.length() - 4)) + phone.substring(phone.length() - 4)
+                    : "****");
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("booking", created);
+        res.put("message", "Bed request submitted with status Pending. An authorised hospital administrator must verify and approve this request before it is confirmed.");
+        res.put("isDemoData", true);
+        HttpUtil.sendJson(ex, 201, res);
     }
 
-    private void sendError(HttpExchange exchange, int code, String err, String msg) throws IOException {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error", err);
-        body.put("message", msg);
-        sendJson(exchange, code, body);
-    }
-
-    private void sendJson(HttpExchange exchange, int code, Object payload) throws IOException {
-        byte[] bytes = gson.toJson(payload).getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
-        exchange.sendResponseHeaders(code, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(bytes);
+    private void handleTrackBooking(HttpExchange ex, String rawRequestId) throws IOException, SQLException {
+        Optional<Booking> found = bookingService.findByRequestIdMasked(rawRequestId);
+        if (found.isEmpty()) {
+            HttpUtil.sendError(ex, 404, "NOT_FOUND",
+                    "No bed request found with ID \"" + rawRequestId.trim().toUpperCase(Locale.ROOT) + "\".");
+            return;
         }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("booking", found.get());
+        res.put("note", "A Pending request is not a confirmed reservation until approved by an authorised administrator.");
+        res.put("isDemoData", true);
+        HttpUtil.sendJson(ex, 200, res);
     }
 }

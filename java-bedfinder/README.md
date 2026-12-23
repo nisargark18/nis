@@ -21,12 +21,16 @@ java-bedfinder/
     │   │   ├── db/DatabaseConnection.java
     │   │   ├── model/Hospital.java
     │   │   ├── model/Booking.java
+    │   │   ├── model/PatientProfile.java
     │   │   ├── repository/HospitalRepository.java
     │   │   ├── service/HospitalService.java
     │   │   ├── service/BookingService.java
+    │   │   ├── service/AuthService.java
     │   │   └── handler/
+    │   │       ├── HttpUtil.java
     │   │       ├── HospitalHandler.java
     │   │       ├── BookingHandler.java
+    │   │       ├── AuthAndProfileHandler.java
     │   │       ├── AdminHandler.java
     │   │       └── StaticFileHandler.java
     │   └── resources/
@@ -70,25 +74,37 @@ The C program (`c-program/hospital_bed_management.c`) **cannot run directly insi
    ```powershell
    $env:BEDFINDER_ADMIN_PASSWORD="ChooseAStrongPassword123"
    ```
-5. **Start the Java server (serves both REST API and HTML/CSS/JS frontend on port 8080):**
+5. **Optional:** Run `npm run build` in the repo root first so `StaticFileHandler` automatically serves the React + PWA build from `../dist`. Otherwise it serves `src/main/resources/static/`.
+6. **Start the Java server (serves both REST API and frontend on `PORT`, default `8080`):**
    ```bash
    mvn compile exec:java
    ```
-6. **Open in browser:** `http://localhost:8080`
+7. **Open in browser:** `http://localhost:8080`
 
 ## 4. REST API Endpoints
 
 | Method | Endpoint | Auth | Purpose |
 |--------|----------|------|---------|
-| `GET` | `/api/health` | Public | Server & database health check |
+| `GET` | `/api/health` | Public | Server & SQLite database health check |
+| `GET` | `/api/cities` | Public | City-by-city hospital & bed availability summary |
 | `GET` | `/api/hospitals?city=Bengaluru&category=all` | Public | Search hospitals strictly by city & bed category |
 | `GET` | `/api/hospitals/{id}` | Public | Full hospital details & facilities |
-| `POST` | `/api/hospitals/refresh` | Public | Refresh demonstration bed availability |
-| `POST` | `/api/bookings` | Public | Submit a `Pending` bed request & generate unique Request ID |
+| `POST` | `/api/hospitals/refresh` | User | Refresh demonstration bed availability |
+| `POST` | `/api/auth/phone-login` | Public | Sign in / register with Full Name + Phone Number |
+| `GET` | `/api/auth/me` | User | Verify active patient Bearer session |
+| `POST` | `/api/auth/logout` | User | Revoke patient session token |
+| `GET` | `/api/profile` | User | Fetch own patient profile, saved GPS, and own bed orders |
+| `PUT` | `/api/profile` | User | Update patient details (name, age, blood group, city, emergency contact) |
+| `PUT` | `/api/profile/gps` | User | Save or clear opted-in GPS coordinates |
+| `POST` | `/api/bookings` | User | Submit a `Pending` bed request linked to signed-in patient |
 | `GET` | `/api/bookings/{requestId}` | Public | Track request status (phone masked for privacy) |
+| `GET` | `/api/admin/status` | Public | Check whether first-run admin setup or login is needed |
+| `POST` | `/api/admin/setup` | Public (1x) | Create first PBKDF2-hashed administrator account (locks once claimed) |
 | `POST` | `/api/admin/login` | Public | Exchange admin password for Bearer session token |
+| `POST` | `/api/admin/logout` | Admin | Revoke administrator session token |
 | `GET` | `/api/admin/bookings` | Admin | View all incoming requests (full contact details) |
 | `PUT` | `/api/admin/bookings/{id}` | Admin | Approve/Reject inside a SQLite transaction |
 | `POST` | `/api/admin/hospitals` | Admin | Add a new hospital |
+| `PUT` | `/api/admin/hospitals/{id}` | Admin | Update hospital details |
 | `PUT` | `/api/admin/hospitals/{id}/beds` | Admin | Update General, ICU, and Emergency bed counts |
 | `DELETE` | `/api/admin/hospitals/{id}` | Admin | Delete hospital record |

@@ -7,6 +7,8 @@ interface BookingModalProps {
   open: boolean;
   hospitals: HospitalRecord[];
   initialHospital: HospitalRecord | null;
+  authToken: string;
+  defaultUser?: { fullName: string; phone: string } | null;
   onClose: () => void;
   onBookingCreated: (booking: BookingRecord) => void;
 }
@@ -15,6 +17,8 @@ export function BookingModal({
   open,
   hospitals,
   initialHospital,
+  authToken,
+  defaultUser,
   onClose,
   onBookingCreated,
 }: BookingModalProps) {
@@ -35,13 +39,17 @@ export function BookingModal({
     if (open) {
       const target = initialHospital || hospitals[0] || null;
       setHospitalId(target?.id ?? '');
+      if (defaultUser) {
+        setPatientName((prev) => prev || defaultUser.fullName);
+        setContactNumber((prev) => prev || defaultUser.phone);
+      }
       setBedCategory('general');
       setBedsRequested('1');
       setErrorMsg(null);
       setConfirmation(null);
       setCopiedId(false);
     }
-  }, [open, initialHospital, hospitals]);
+  }, [open, initialHospital, hospitals, defaultUser]);
 
   if (!open) return null;
 
@@ -76,7 +84,10 @@ export function BookingModal({
     try {
       const res = await fetch('/api/bookings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({
           hospitalId,
           patientName: patientName.trim(),

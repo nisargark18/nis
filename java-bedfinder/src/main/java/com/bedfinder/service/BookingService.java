@@ -3,28 +3,22 @@ package com.bedfinder.service;
 import com.bedfinder.db.DatabaseConnection;
 import com.bedfinder.model.Booking;
 
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.Year;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.UUID;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 
 /**
- * Handles transactional bed booking requests and secure admin authentication.
- * Database transactions prevent two concurrent approvals from double-booking the same beds.
+ * Manages bed booking requests, ownership linkage, and transactional approve/reject status updates.
  */
 public class BookingService {
 
@@ -36,242 +30,303 @@ public class BookingService {
     }
 
     public Booking createRequest(
-            String hospitalId,
-            String patientName,
-            int age,
-            String contactNumber,
-            String bedCategory,
-            int bedsRequested,
-            String notes
+            String hospitalId, String patientName, int age, String contactNumber,
+            String bedCategory, int bedsRequested, String notes
     ) throws SQLException {
-        String cleanName = patientName == null ? "" : patientName.trim();
-        String cleanPhone = contactNumber == null ? "" : contactNumber.trim();
-        String cat = bedCategory == null ? "" : bedCategory.trim().toLowerCase(Locale.ROOT);
-        String cleanNotes = notes == null ? "" : notes.trim();
+        return createRequest(hospitalId, null, patientName, age, contactNumber, bedCategory, bedsRequested, notes);
+    }
 
-        if (cleanName.length() < 2) throw new IllegalArgumentException("Patient name must be at least 2 characters.");
-        if (age < 0 || age > 125) throw new IllegalArgumentException("Age must be between 0 and 125.");
-        if (cleanPhone.replaceAll("\\D", "").length() < 8) throw new IllegalArgumentException("Valid contact number is required.");
-        if (!"general".equals(cat) && !"icu".equals(cat) && !"emergency".equals(cat)) {
+    public Booking createRequest(
+            String hospitalId, Long userId, String patientName, int age, String contactNumber,
+            String bedCategory, int bedsRequested, String notes
+    ) throws SQLException {
+        String hId = hospitalId == null ? "" : hospitalId.trim();
+        String name = patientName == null ? "" : patientName.trim().replaceAll("\\s+", " ");
+        String contact = contactNumber == null ? "" : contactNumber.trim();
+        String category = bedCategory == null ? "" : bedCategory.trim().toLowerCase(Locale.ROOT);
+        String cleanNotes = notes == null ? "" : notes.trim();
+        if (cleanNotes.length() > 400) cleanNotes = cleanNotes.substring(0, 400);
+
+        if (hId.isEmpty()) throw new IllegalArgumentException("Please select a valid hospital.");
+        if (name.length() < 2 || name.length() > 80 || !name.matches("^[a-zA-Z\\s.'\\-]+$")) {
+            throw new IllegalArgumentException("Patient name must be 2–80 letters.");
+        }
+        if (age < 0 || age > 125) {
+            throw new IllegalArgumentException("Age must be a whole number between 0 and 125.");
+        }
+        String digits = contact.replaceAll("\\D", "");
+        if (digits.length() < 8 || digits.length() > 15) {
+            throw new IllegalArgumentException("Contact number must contain 8 to 15 digits.");
+        }
+        if (!category.equals("general") && !category.equals("icu") && !category.equals("emergency")) {
             throw new IllegalArgumentException("Bed category must be general, icu, or emergency.");
         }
         if (bedsRequested < 1 || bedsRequested > 5) {
             throw new IllegalArgumentException("Requested beds must be between 1 and 5.");
         }
 
-        String availCol = columnFor(cat, true);
-        String requestId = "BF-" + Year.now().getValue() + "-"
-                + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
-        String now = Instant.now().toString();
-
+        String availCol = availableColumnFor(category);
         try (Connection conn = db.getConnection()) {
-            try (PreparedStatement check = conn.prepareStatement(
-                    "SELECT h.name, h.city, b." + availCol + " AS avail FROM Hospitals h JOIN BedAvailability b ON b.hospital_id = h.id WHERE h.id = ?")) {
-                check.setString(1, hospitalId);
-                try (ResultSet rs = check.executeQuery()) {
+            String checkSql = "SELECT h.name, b." + availCol + " AS avail FROM Hospitals h JOIN BedAvailability b ON b.hospital_id = h.id WHERE h.id = ?";
+            String hospitalName;
+            int avail;
+            try (PreparedStatement ps = conn.prepareStatement(checkSql)) {
+                ps.setString(1, hId);
+                try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
                         throw new IllegalArgumentException("Selected hospital does not exist.");
                     }
-                    int avail = rs.getInt("avail");
-                    if (bedsRequested > avail) {
-                        throw new IllegalStateException("Only " + avail + " " + cat.toUpperCase(Locale.ROOT) + " bed(s) currently available.");
-                    }
+                    hospitalName = rs.getString("name");
+                    avail = rs.getInt("avail");
                 }
             }
-
-            try (PreparedStatement insert = conn.prepareStatement("""
-                    INSERT INTO Bookings (request_id, hospital_id, patient_name, age, contact_number, bed_category, beds_requested, notes, status, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
-                    """, Statement.RETURN_GENERATED_KEYS)) {
-                insert.setString(1, requestId);
-                insert.setString(2, hospitalId);
-                insert.setString(3, cleanName);
-                insert.setInt(4, age);
-                insert.setString(5, cleanPhone);
-                insert.setString(6, cat);
-                insert.setInt(7, bedsRequested);
-                insert.setString(8, cleanNotes);
-                insert.setString(9, now);
-                insert.setString(10, now);
-                insert.executeUpdate();
+            if (bedsRequested > avail) {
+                throw new IllegalStateException("Only " + avail + " " + category.toUpperCase(Locale.ROOT)
+                        + " bed(s) currently listed as available at " + hospitalName + " (demonstration data).");
             }
-        }
 
-        return findByRequestId(requestId, true).orElseThrow();
+            String requestId = generateRequestId();
+            String now = Instant.now().toString();
+            String insertSql = """
+                INSERT INTO Bookings (request_id, hospital_id, user_id, patient_name, age, contact_number, bed_category, beds_requested, notes, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
+            """;
+            long createdId;
+            try (PreparedStatement ps = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
+                ps.setString(1, requestId);
+                ps.setString(2, hId);
+                if (userId != null) {
+                    ps.setLong(3, userId);
+                } else {
+                    ps.setNull(3, Types.INTEGER);
+                }
+                ps.setString(4, name);
+                ps.setInt(5, age);
+                ps.setString(6, contact);
+                ps.setString(7, category);
+                ps.setInt(8, bedsRequested);
+                ps.setString(9, cleanNotes);
+                ps.setString(10, now);
+                ps.setString(11, now);
+                ps.executeUpdate();
+                try (ResultSet keys = ps.getGeneratedKeys()) {
+                    keys.next();
+                    createdId = keys.getLong(1);
+                }
+            }
+            return findById(conn, createdId, false).orElseThrow();
+        }
     }
 
-    public Optional<Booking> findByRequestId(String requestId, boolean maskContact) throws SQLException {
+    public Optional<Booking> findByRequestIdMasked(String rawRequestId) throws SQLException {
+        String reqId = rawRequestId == null ? "" : rawRequestId.trim().toUpperCase(Locale.ROOT);
+        if (!reqId.matches("^BF-\\d{4}-[A-Z0-9]{4,10}$")) {
+            throw new IllegalArgumentException("Please enter a valid request ID (for example, BF-2026-A1B2C3).");
+        }
         String sql = """
             SELECT b.*, h.name AS hospital_name, h.city AS city
             FROM Bookings b
             JOIN Hospitals h ON h.id = b.hospital_id
             WHERE b.request_id = ?
-            """;
+        """;
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, requestId.trim().toUpperCase(Locale.ROOT));
+            ps.setString(1, reqId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    return Optional.of(mapBooking(rs, maskContact));
+                    return Optional.of(mapRow(rs, true));
                 }
             }
         }
         return Optional.empty();
     }
 
-    public List<Booking> findAllForAdmin() throws SQLException {
+    public List<Booking> listForUser(long userId) throws SQLException {
         String sql = """
             SELECT b.*, h.name AS hospital_name, h.city AS city
             FROM Bookings b
             JOIN Hospitals h ON h.id = b.hospital_id
-            ORDER BY CASE b.status WHEN 'Pending' THEN 0 WHEN 'Approved' THEN 1 ELSE 2 END, b.created_at DESC
-            """;
+            WHERE b.user_id = ?
+            ORDER BY b.created_at DESC
+        """;
         List<Booking> list = new ArrayList<>();
         try (Connection conn = db.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                list.add(mapBooking(rs, false));
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapRow(rs, false));
+                }
             }
         }
         return list;
     }
 
-    /**
-     * Updates booking status inside an ACID SQLite transaction so two simultaneous
-     * approvals cannot reserve the same remaining bed.
-     */
+    public List<Booking> listAllForAdmin() throws SQLException {
+        String sql = """
+            SELECT b.*, h.name AS hospital_name, h.city AS city
+            FROM Bookings b
+            JOIN Hospitals h ON h.id = b.hospital_id
+            ORDER BY CASE b.status WHEN 'Pending' THEN 0 WHEN 'Approved' THEN 1 ELSE 2 END, b.created_at DESC
+        """;
+        List<Booking> list = new ArrayList<>();
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(mapRow(rs, false));
+            }
+        }
+        return list;
+    }
+
     public Booking updateBookingStatus(long bookingId, String newStatus) throws SQLException {
         if (!"Approved".equals(newStatus) && !"Rejected".equals(newStatus) && !"Pending".equals(newStatus)) {
             throw new IllegalArgumentException("Status must be Approved, Rejected, or Pending.");
         }
-
         String now = Instant.now().toString();
         try (Connection conn = db.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                String hospitalId;
-                String oldStatus;
-                String category;
-                int requested;
-
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT hospital_id, status, bed_category, beds_requested FROM Bookings WHERE id = ?")) {
-                    ps.setLong(1, bookingId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (!rs.next()) {
-                            throw new IllegalArgumentException("Booking request not found.");
-                        }
-                        hospitalId = rs.getString("hospital_id");
-                        oldStatus = rs.getString("status");
-                        category = rs.getString("bed_category");
-                        requested = rs.getInt("beds_requested");
-                    }
+                Optional<Booking> existingOpt = findById(conn, bookingId, false);
+                if (existingOpt.isEmpty()) {
+                    conn.rollback();
+                    throw new IllegalArgumentException("Booking request not found.");
                 }
-
+                Booking booking = existingOpt.get();
+                String oldStatus = booking.getStatus();
                 if (!oldStatus.equals(newStatus)) {
-                    String availCol = columnFor(category, true);
-                    String totalCol = columnFor(category, false);
+                    String availCol = availableColumnFor(booking.getBedCategory());
+                    String totalCol = totalColumnFor(booking.getBedCategory());
+                    int avail;
+                    int total;
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT " + availCol + " AS avail, " + totalCol + " AS total FROM BedAvailability WHERE hospital_id = ?")) {
+                        ps.setString(1, booking.getHospitalId());
+                        try (ResultSet rs = ps.executeQuery()) {
+                            rs.next();
+                            avail = rs.getInt("avail");
+                            total = rs.getInt("total");
+                        }
+                    }
 
-                    if ("Approved".equals(newStatus) && !"Approved".equals(oldStatus)) {
-                        int avail = 0;
-                        try (PreparedStatement bedPs = conn.prepareStatement(
-                                "SELECT " + availCol + " FROM BedAvailability WHERE hospital_id = ?")) {
-                            bedPs.setString(1, hospitalId);
-                            try (ResultSet rs = bedPs.executeQuery()) {
-                                if (rs.next()) avail = rs.getInt(1);
-                            }
+                    if ("Approved".equals(newStatus)) {
+                        if (avail < booking.getBedsRequested()) {
+                            conn.rollback();
+                            throw new IllegalStateException("Cannot approve: only " + avail + " "
+                                    + booking.getBedCategory().toUpperCase(Locale.ROOT) + " bed(s) remain.");
                         }
-                        if (avail < requested) {
-                            throw new IllegalStateException("Insufficient " + category.toUpperCase(Locale.ROOT) + " beds remaining.");
-                        }
-                        try (PreparedStatement dec = conn.prepareStatement(
+                        try (PreparedStatement ps = conn.prepareStatement(
                                 "UPDATE BedAvailability SET " + availCol + " = " + availCol + " - ?, last_updated = ? WHERE hospital_id = ?")) {
-                            dec.setInt(1, requested);
-                            dec.setString(2, now);
-                            dec.setString(3, hospitalId);
-                            dec.executeUpdate();
+                            ps.setInt(1, booking.getBedsRequested());
+                            ps.setString(2, now);
+                            ps.setString(3, booking.getHospitalId());
+                            ps.executeUpdate();
                         }
-                    } else if ("Approved".equals(oldStatus) && !"Approved".equals(newStatus)) {
-                        try (PreparedStatement inc = conn.prepareStatement(
-                                "UPDATE BedAvailability SET " + availCol + " = MIN(" + totalCol + ", " + availCol + " + ?), last_updated = ? WHERE hospital_id = ?")) {
-                            inc.setInt(1, requested);
-                            inc.setString(2, now);
-                            inc.setString(3, hospitalId);
-                            inc.executeUpdate();
+                    } else if ("Approved".equals(oldStatus)) {
+                        int restored = Math.min(total, avail + booking.getBedsRequested());
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "UPDATE BedAvailability SET " + availCol + " = ?, last_updated = ? WHERE hospital_id = ?")) {
+                            ps.setInt(1, restored);
+                            ps.setString(2, now);
+                            ps.setString(3, booking.getHospitalId());
+                            ps.executeUpdate();
                         }
                     }
 
-                    try (PreparedStatement upd = conn.prepareStatement(
-                            "UPDATE Bookings SET status = ?, updated_at = ? WHERE id = ?")) {
-                        upd.setString(1, newStatus);
-                        upd.setString(2, now);
-                        upd.setLong(3, bookingId);
-                        upd.executeUpdate();
+                    try (PreparedStatement ps = conn.prepareStatement("UPDATE Bookings SET status = ?, updated_at = ? WHERE id = ?")) {
+                        ps.setString(1, newStatus);
+                        ps.setString(2, now);
+                        ps.setLong(3, bookingId);
+                        ps.executeUpdate();
                     }
                 }
-
+                Booking updated = findById(conn, bookingId, false).orElseThrow();
                 conn.commit();
-
-                try (PreparedStatement get = conn.prepareStatement("""
-                        SELECT b.*, h.name AS hospital_name, h.city AS city
-                        FROM Bookings b JOIN Hospitals h ON h.id = b.hospital_id WHERE b.id = ?
-                        """)) {
-                    get.setLong(1, bookingId);
-                    try (ResultSet rs = get.executeQuery()) {
-                        rs.next();
-                        return mapBooking(rs, false);
-                    }
-                }
-            } catch (Exception ex) {
+                return updated;
+            } catch (SQLException | RuntimeException ex) {
                 conn.rollback();
                 throw ex;
-            } finally {
-                conn.setAutoCommit(true);
             }
         }
     }
 
-    public String hashPassword(String password) {
-        try {
-            byte[] salt = new byte[16];
-            random.nextBytes(salt);
-            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 120_000, 256);
-            byte[] hash = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-            return Base64.getEncoder().encodeToString(salt) + ":" + Base64.getEncoder().encodeToString(hash);
-        } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
-            throw new RuntimeException("Failed to hash password", e);
+    public int countBookings() throws SQLException {
+        try (Connection conn = db.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM Bookings")) {
+            return rs.next() ? rs.getInt(1) : 0;
         }
     }
 
-    private String columnFor(String category, boolean available) {
+    private Optional<Booking> findById(Connection conn, long id, boolean mask) throws SQLException {
+        String sql = """
+            SELECT b.*, h.name AS hospital_name, h.city AS city
+            FROM Bookings b
+            JOIN Hospitals h ON h.id = b.hospital_id
+            WHERE b.id = ?
+        """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return Optional.of(mapRow(rs, mask));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Booking mapRow(ResultSet rs, boolean maskContact) throws SQLException {
+        Booking b = new Booking();
+        b.setId(rs.getLong("id"));
+        b.setRequestId(rs.getString("request_id"));
+        b.setHospitalId(rs.getString("hospital_id"));
+        b.setHospitalName(rs.getString("hospital_name"));
+        b.setCity(rs.getString("city"));
+        long uid = rs.getLong("user_id");
+        b.setUserId(rs.wasNull() ? null : uid);
+        b.setPatientName(rs.getString("patient_name"));
+        b.setAge(rs.getInt("age"));
+        String phone = rs.getString("contact_number");
+        if (maskContact) {
+            phone = phone.length() > 4
+                    ? "*".repeat(Math.max(4, phone.length() - 4)) + phone.substring(phone.length() - 4)
+                    : "****";
+        }
+        b.setContactNumber(phone);
+        b.setBedCategory(rs.getString("bed_category"));
+        b.setBedsRequested(rs.getInt("beds_requested"));
+        b.setNotes(rs.getString("notes"));
+        b.setStatus(rs.getString("status"));
+        b.setCreatedAt(rs.getString("created_at"));
+        b.setUpdatedAt(rs.getString("updated_at"));
+        return b;
+    }
+
+    private String availableColumnFor(String category) {
         return switch (category) {
-            case "icu" -> available ? "icu_available" : "icu_total";
-            case "emergency" -> available ? "emergency_available" : "emergency_total";
-            default -> available ? "general_available" : "general_total";
+            case "icu" -> "icu_available";
+            case "emergency" -> "emergency_available";
+            default -> "general_available";
         };
     }
 
-    private Booking mapBooking(ResultSet rs, boolean maskContact) throws SQLException {
-        String phone = rs.getString("contact_number");
-        if (maskContact && phone.length() > 4) {
-            phone = "******" + phone.substring(phone.length() - 4);
+    private String totalColumnFor(String category) {
+        return switch (category) {
+            case "icu" -> "icu_total";
+            case "emergency" -> "emergency_total";
+            default -> "general_total";
+        };
+    }
+
+    private String generateRequestId() {
+        byte[] bytes = new byte[3];
+        random.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder();
+        for (byte by : bytes) {
+            sb.append(String.format("%02X", by));
         }
-        return new Booking(
-                rs.getLong("id"),
-                rs.getString("request_id"),
-                rs.getString("hospital_id"),
-                rs.getString("hospital_name"),
-                rs.getString("city"),
-                rs.getString("patient_name"),
-                rs.getInt("age"),
-                phone,
-                rs.getString("bed_category"),
-                rs.getInt("beds_requested"),
-                rs.getString("notes"),
-                rs.getString("status"),
-                rs.getString("created_at"),
-                rs.getString("updated_at")
-        );
+        return "BF-" + Year.now().getValue() + "-" + sb;
     }
 }

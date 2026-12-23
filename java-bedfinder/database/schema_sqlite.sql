@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS Bookings (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id      TEXT NOT NULL UNIQUE,
     hospital_id     TEXT NOT NULL,
+    user_id         INTEGER,
     patient_name    TEXT NOT NULL,
     age             INTEGER NOT NULL CHECK (age >= 0 AND age <= 125),
     contact_number  TEXT NOT NULL,
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS Bookings (
     status          TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Approved', 'Rejected')),
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
-    FOREIGN KEY (hospital_id) REFERENCES Hospitals(id) ON DELETE CASCADE
+    FOREIGN KEY (hospital_id) REFERENCES Hospitals(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES PatientAccounts(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS AdminUsers (
@@ -54,6 +56,25 @@ CREATE TABLE IF NOT EXISTS AdminUsers (
     created_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS PatientAccounts (
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name                 TEXT NOT NULL,
+    phone_digits              TEXT NOT NULL UNIQUE,
+    phone_display             TEXT NOT NULL,
+    role                      TEXT NOT NULL DEFAULT 'user',
+    age                       INTEGER CHECK (age IS NULL OR (age >= 0 AND age <= 125)),
+    blood_group               TEXT NOT NULL DEFAULT '',
+    city                      TEXT NOT NULL DEFAULT '',
+    emergency_contact         TEXT NOT NULL DEFAULT '',
+    saved_lat                 REAL,
+    saved_lng                 REAL,
+    saved_accuracy            REAL,
+    saved_location_updated_at TEXT,
+    created_at                TEXT NOT NULL,
+    last_login_at             TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_hospitals_city ON Hospitals(city);
 CREATE INDEX IF NOT EXISTS idx_bookings_request_id ON Bookings(request_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_status ON Bookings(status);
+CREATE INDEX IF NOT EXISTS idx_bookings_user_id ON Bookings(user_id);

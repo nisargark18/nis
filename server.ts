@@ -63,6 +63,32 @@ interface AdminSession {
   createdAt: number;
 }
 
+interface PatientAccountRow {
+  id: number;
+  full_name: string;
+  phone_digits: string;
+  phone_display: string;
+  role: string;
+  age: number | null;
+  blood_group: string;
+  city: string;
+  emergency_contact: string;
+  saved_lat: number | null;
+  saved_lng: number | null;
+  saved_accuracy: number | null;
+  saved_location_updated_at: string | null;
+  created_at: string;
+  last_login_at: string;
+}
+
+interface UserSession {
+  userId: number;
+  fullName: string;
+  phone: string;
+  role: string;
+  createdAt: number;
+}
+
 const CITY_ALIASES: Record<string, string> = {
   bengaluru: 'Bengaluru',
   bangalore: 'Bengaluru',
@@ -87,6 +113,7 @@ const DISPLAY_ALIASES: Record<string, string[]> = {
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 const adminSessions = new Map<string, AdminSession>();
+const userSessions = new Map<string, UserSession>();
 
 // Initialize SQLite database (persisted inside workspace directory)
 const dbPath = path.resolve(__dirname, 'bedfinder.db');
@@ -145,7 +172,52 @@ db.exec(`
     role TEXT NOT NULL DEFAULT 'admin',
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS Users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS PatientAccounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name TEXT NOT NULL,
+    phone_digits TEXT NOT NULL UNIQUE,
+    phone_display TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    age INTEGER,
+    blood_group TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    emergency_contact TEXT NOT NULL DEFAULT '',
+    saved_lat REAL,
+    saved_lng REAL,
+    saved_accuracy REAL,
+    saved_location_updated_at TEXT,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT NOT NULL
+  );
 `);
+
+function ensureColumnExists(tableName: string, columnName: string, columnDef: string) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === columnName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef};`);
+  }
+}
+
+// Safe additive migrations for existing bedfinder.db instances
+ensureColumnExists('Bookings', 'user_id', 'INTEGER');
+ensureColumnExists('PatientAccounts', 'age', 'INTEGER');
+ensureColumnExists('PatientAccounts', 'blood_group', "TEXT NOT NULL DEFAULT ''");
+ensureColumnExists('PatientAccounts', 'city', "TEXT NOT NULL DEFAULT ''");
+ensureColumnExists('PatientAccounts', 'emergency_contact', "TEXT NOT NULL DEFAULT ''");
+ensureColumnExists('PatientAccounts', 'saved_lat', 'REAL');
+ensureColumnExists('PatientAccounts', 'saved_lng', 'REAL');
+ensureColumnExists('PatientAccounts', 'saved_accuracy', 'REAL');
+ensureColumnExists('PatientAccounts', 'saved_location_updated_at', 'TEXT');
 
 function seedIfEmpty() {
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM Hospitals').get() as { count: number };
@@ -357,6 +429,36 @@ function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+function getUserSessionFromHeader(req: Request): UserSession | null {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  if (!token) return null;
+  const session = userSessions.get(token);
+  if (!session) return null;
+  if (Date.now() - session.createdAt > SESSION_TTL_MS) {
+    userSessions.delete(token);
+    return null;
+  }
+  return session;
+}
+
+function requireUser(req: Request, res: Response, next: NextFunction) {
+  const session = getUserSessionFromHeader(req);
+  if (!session) {
+    res.status(401).json({
+      error: 'UNAUTHORIZED',
+      message: 'Please sign in to perform this action.',
+    });
+    return;
+  }
+  next();
+}
+
+function normalizePhoneDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -540,7 +642,7 @@ app.get('/api/hospitals/:id', (req: Request, res: Response) => {
 });
 
 // Refresh demonstration bed counts
-app.post('/api/hospitals/refresh', (_req: Request, res: Response) => {
+app.post('/api/hospitals/refresh', requireUser, (_req: Request, res: Response) => {
   const now = new Date().toISOString();
   const rows = getAllHospitalRows();
   const update = db.prepare(`
@@ -578,7 +680,7 @@ app.post('/api/hospitals/refresh', (_req: Request, res: Response) => {
 });
 
 // Create a bed booking request (Always starts as Pending — not a confirmed reservation)
-app.post('/api/bookings', (req: Request, res: Response) => {
+app.post('/api/bookings', requireUser, (req: Request, res: Response) => {
   const body = req.body ?? {};
   const hospitalId = typeof body.hospitalId === 'string' ? body.hospitalId.trim() : '';
   const patientName = typeof body.patientName === 'string' ? body.patientName.trim().replace(/\s+/g, ' ') : '';
@@ -635,15 +737,17 @@ app.post('/api/bookings', (req: Request, res: Response) => {
     return;
   }
 
+  const session = getUserSessionFromHeader(req);
   const now = new Date().toISOString();
   const requestId = generateRequestId();
   const insert = db.prepare(`
-    INSERT INTO Bookings (request_id, hospital_id, patient_name, age, contact_number, bed_category, beds_requested, notes, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
+    INSERT INTO Bookings (request_id, hospital_id, user_id, patient_name, age, contact_number, bed_category, beds_requested, notes, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
   `);
   const result = insert.run(
     requestId,
     hospital.id,
+    session?.userId ?? null,
     patientName,
     age,
     contactNumber,
@@ -698,6 +802,240 @@ app.get('/api/bookings/:requestId', (req: Request, res: Response) => {
     booking: mapBookingRow(row, true),
     note: 'A Pending request is not a confirmed reservation until approved by an authorised administrator.',
     isDemoData: true,
+  });
+});
+
+// User Auth: Continue with Name + Phone Number (no password barrier, issues in-memory Bearer token)
+app.post('/api/auth/phone-login', (req: Request, res: Response) => {
+  const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim().replace(/\s+/g, ' ') : '';
+  const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const phoneDigits = normalizePhoneDigits(rawPhone);
+
+  if (fullName.length < 2 || fullName.length > 80 || !/^[a-zA-Z\s.'\-]+$/.test(fullName)) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Please enter a valid full name (2–80 letters).' });
+    return;
+  }
+  if (phoneDigits.length < 10 || phoneDigits.length > 15 || !/^[0-9+\s()\-]+$/.test(rawPhone)) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Please enter a valid phone number (10 to 15 digits).' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const existing = db.prepare('SELECT id, role FROM PatientAccounts WHERE phone_digits = ?').get(phoneDigits) as
+    | { id: number; role: string }
+    | undefined;
+
+  let userId: number;
+  let role = 'user';
+  if (existing) {
+    userId = existing.id;
+    role = existing.role;
+    db.prepare('UPDATE PatientAccounts SET full_name = ?, phone_display = ?, last_login_at = ? WHERE id = ?').run(
+      fullName,
+      rawPhone,
+      now,
+      userId
+    );
+  } else {
+    const result = db.prepare(`
+      INSERT INTO PatientAccounts (full_name, phone_digits, phone_display, role, created_at, last_login_at)
+      VALUES (?, ?, ?, 'user', ?, ?)
+    `).run(fullName, phoneDigits, rawPhone, now, now);
+    userId = Number(result.lastInsertRowid);
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  userSessions.set(token, {
+    userId,
+    fullName,
+    phone: rawPhone,
+    role,
+    createdAt: Date.now(),
+  });
+
+  res.status(existing ? 200 : 201).json({
+    token,
+    user: { id: userId, fullName, phone: rawPhone, role },
+  });
+});
+
+// User Auth: Current session check
+app.get('/api/auth/me', (req: Request, res: Response) => {
+  const session = getUserSessionFromHeader(req);
+  if (!session) {
+    res.status(401).json({ authenticated: false, message: 'Sign-in required.' });
+    return;
+  }
+  res.json({
+    authenticated: true,
+    user: {
+      id: session.userId,
+      fullName: session.fullName,
+      phone: session.phone,
+      role: session.role,
+    },
+  });
+});
+
+// User Auth: Sign out
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    userSessions.delete(auth.slice(7).trim());
+  }
+  res.json({ message: 'Signed out.' });
+});
+
+function mapPatientProfile(row: PatientAccountRow) {
+  return {
+    id: row.id,
+    fullName: row.full_name,
+    phone: row.phone_display,
+    role: row.role,
+    age: row.age,
+    bloodGroup: row.blood_group || '',
+    city: row.city || '',
+    emergencyContact: row.emergency_contact || '',
+    savedLocation:
+      row.saved_lat != null && row.saved_lng != null
+        ? {
+            lat: row.saved_lat,
+            lng: row.saved_lng,
+            accuracy: row.saved_accuracy ?? 0,
+            updatedAt: row.saved_location_updated_at || row.last_login_at,
+          }
+        : null,
+    createdAt: row.created_at,
+    lastLoginAt: row.last_login_at,
+  };
+}
+
+// Patient Profile: Get own details, saved GPS, and own bed orders
+app.get('/api/profile', requireUser, (req: Request, res: Response) => {
+  const session = getUserSessionFromHeader(req)!;
+  const account = db.prepare('SELECT * FROM PatientAccounts WHERE id = ?').get(session.userId) as unknown as
+    | PatientAccountRow
+    | undefined;
+  if (!account) {
+    res.status(404).json({ error: 'NOT_FOUND', message: 'Profile not found.' });
+    return;
+  }
+
+  const orderRows = db.prepare(`
+    SELECT b.*, h.name AS hospital_name, h.city AS city
+    FROM Bookings b
+    JOIN Hospitals h ON h.id = b.hospital_id
+    WHERE b.user_id = ?
+    ORDER BY b.created_at DESC
+  `).all(session.userId) as unknown as BookingRow[];
+
+  res.json({
+    profile: mapPatientProfile(account),
+    orders: orderRows.map((r) => mapBookingRow(r, false)),
+  });
+});
+
+// Patient Profile: Update own patient details
+app.put('/api/profile', requireUser, (req: Request, res: Response) => {
+  const session = getUserSessionFromHeader(req)!;
+  const body = req.body ?? {};
+
+  const fullName = typeof body.fullName === 'string' ? body.fullName.trim().replace(/\s+/g, ' ') : '';
+  const bloodGroup = typeof body.bloodGroup === 'string' ? body.bloodGroup.trim().toUpperCase() : '';
+  const city = typeof body.city === 'string' ? body.city.trim().replace(/\s+/g, ' ') : '';
+  const emergencyContact = typeof body.emergencyContact === 'string' ? body.emergencyContact.trim() : '';
+  const rawAge = body.age;
+  let ageVal: number | null = null;
+
+  if (fullName.length < 2 || fullName.length > 80 || !/^[a-zA-Z\s.'\-]+$/.test(fullName)) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Full name must be 2–80 letters.' });
+    return;
+  }
+  if (rawAge !== '' && rawAge !== null && rawAge !== undefined) {
+    const parsed = Number(rawAge);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 125) {
+      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Age must be a whole number between 0 and 125.' });
+      return;
+    }
+    ageVal = parsed;
+  }
+  const allowedBloodGroups = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+  if (!allowedBloodGroups.includes(bloodGroup)) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Please select a valid blood group.' });
+    return;
+  }
+  if (city.length > 60 || (city.length > 0 && !/^[a-zA-Z\s.\-]+$/.test(city))) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'City name should contain only letters, spaces, dots, or hyphens.' });
+    return;
+  }
+  if (emergencyContact.length > 0) {
+    const ecDigits = emergencyContact.replace(/\D/g, '');
+    if (ecDigits.length < 8 || ecDigits.length > 15 || !/^[0-9+\s()\-]+$/.test(emergencyContact)) {
+      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Emergency contact must contain 8 to 15 digits.' });
+      return;
+    }
+  }
+
+  db.prepare(`
+    UPDATE PatientAccounts
+    SET full_name = ?, age = ?, blood_group = ?, city = ?, emergency_contact = ?
+    WHERE id = ?
+  `).run(fullName, ageVal, bloodGroup, city, emergencyContact, session.userId);
+
+  session.fullName = fullName;
+
+  const updated = db.prepare('SELECT * FROM PatientAccounts WHERE id = ?').get(session.userId) as unknown as PatientAccountRow;
+  res.json({
+    profile: mapPatientProfile(updated),
+    message: 'Patient profile saved.',
+  });
+});
+
+// Patient Profile: Save or clear opted-in GPS location
+app.put('/api/profile/gps', requireUser, (req: Request, res: Response) => {
+  const session = getUserSessionFromHeader(req)!;
+  const body = req.body ?? {};
+
+  if (body.clear === true) {
+    db.prepare(`
+      UPDATE PatientAccounts
+      SET saved_lat = NULL, saved_lng = NULL, saved_accuracy = NULL, saved_location_updated_at = NULL
+      WHERE id = ?
+    `).run(session.userId);
+    const updated = db.prepare('SELECT * FROM PatientAccounts WHERE id = ?').get(session.userId) as unknown as PatientAccountRow;
+    res.json({ profile: mapPatientProfile(updated), message: 'Saved GPS location cleared.' });
+    return;
+  }
+
+  const lat = Number(body.lat);
+  const lng = Number(body.lng);
+  const accuracy = body.accuracy != null ? Number(body.accuracy) : 0;
+
+  if (
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180 ||
+    !Number.isFinite(accuracy) ||
+    accuracy < 0
+  ) {
+    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid GPS coordinates.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE PatientAccounts
+    SET saved_lat = ?, saved_lng = ?, saved_accuracy = ?, saved_location_updated_at = ?
+    WHERE id = ?
+  `).run(lat, lng, accuracy, now, session.userId);
+
+  const updated = db.prepare('SELECT * FROM PatientAccounts WHERE id = ?').get(session.userId) as unknown as PatientAccountRow;
+  res.json({
+    profile: mapPatientProfile(updated),
+    message: 'GPS location saved to your profile.',
   });
 });
 
@@ -1072,8 +1410,31 @@ async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+      plugins: [
+        {
+          name: 'disable-vite-ws-connect',
+          enforce: 'post',
+          transform(code: string, id: string) {
+            if (id.includes('vite/dist/client/client.mjs') || id === '/@vite/client') {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR WebSocket disabled in single-port preview */'
+                )
+                .replace(
+                  'setupForwardConsoleHandler(transport, forwardConsole);',
+                  '/* Forward console disabled with HMR WebSocket */'
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("send was called before connect");',
+                  'else return;'
+                );
+            }
+          },
+        },
+      ],
     });
     app.use(vite.middlewares);
   } else {

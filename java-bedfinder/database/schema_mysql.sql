@@ -35,10 +35,29 @@ CREATE TABLE IF NOT EXISTS BedAvailability (
       FOREIGN KEY (hospital_id) REFERENCES Hospitals(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS PatientAccounts (
+    id                        BIGINT AUTO_INCREMENT PRIMARY KEY,
+    full_name                 VARCHAR(80) NOT NULL,
+    phone_digits              VARCHAR(20) NOT NULL UNIQUE,
+    phone_display             VARCHAR(25) NOT NULL,
+    role                      VARCHAR(20) NOT NULL DEFAULT 'user',
+    age                       INT NULL CHECK (age IS NULL OR (age >= 0 AND age <= 125)),
+    blood_group               VARCHAR(8) NOT NULL DEFAULT '',
+    city                      VARCHAR(60) NOT NULL DEFAULT '',
+    emergency_contact         VARCHAR(25) NOT NULL DEFAULT '',
+    saved_lat                 DOUBLE NULL,
+    saved_lng                 DOUBLE NULL,
+    saved_accuracy            DOUBLE NULL,
+    saved_location_updated_at TIMESTAMP NULL,
+    created_at                TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_login_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS Bookings (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     request_id      VARCHAR(32) NOT NULL UNIQUE,
     hospital_id     VARCHAR(32) NOT NULL,
+    user_id         BIGINT NULL,
     patient_name    VARCHAR(100) NOT NULL,
     age             INT NOT NULL CHECK (age >= 0 AND age <= 125),
     contact_number  VARCHAR(25) NOT NULL,
@@ -49,8 +68,11 @@ CREATE TABLE IF NOT EXISTS Bookings (
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_bookings_status (status),
+    INDEX idx_bookings_user_id (user_id),
     CONSTRAINT fk_booking_hospital
-      FOREIGN KEY (hospital_id) REFERENCES Hospitals(id) ON DELETE CASCADE
+      FOREIGN KEY (hospital_id) REFERENCES Hospitals(id) ON DELETE CASCADE,
+    CONSTRAINT fk_booking_patient
+      FOREIGN KEY (user_id) REFERENCES PatientAccounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS AdminUsers (
